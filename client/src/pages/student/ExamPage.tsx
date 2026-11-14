@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, getAuthUser } from '../../lib/api';
 import { startProctoring, type ProctorStatus } from '../../lib/proctor';
+import { createFlagQueue, type SendResult, type QueuedFlag } from '../../lib/flagQueue';
 import { isOnline, loadAnswers, persistAnswers, clearAnswers, loadDirty, persistDirty, clearDirty } from '../../lib/offline';
 import { getSocket, joinExamRoom, leaveExamRoom } from '../../lib/socket';
 import type { ExamMessagePayload, TimeExtendedPayload, AttemptUpdatePayload } from '../../lib/socket';
@@ -52,7 +53,12 @@ export default function ExamPage() {
     const [proctorNote, setProctorNote] = useState('');
     const [banner, setBanner] = useState('');
     const [flagToast, setFlagToast] = useState('');
-    const [unsavedFlags, setUnsavedFlags] = useState(0);
+    const [pendingFlags, setPendingFlags] = useState(0);
+    const flagQueue = useMemo(() => {
+        const store = (() => { try { return window.localStorage; } catch { return null; } })();
+        const mem = new Map<string, string>();
+        return createFlagQueue(store ?? { getItem: k => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); }, removeItem: k => { mem.delete(k); } }, String(attemptId));
+    }, [attemptId]);
     const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const answersRef = useRef(answers);
@@ -73,6 +79,11 @@ export default function ExamPage() {
 
     const logEvent = useCallback(async (eventType: string, metadata?: Record<string, unknown>, evidenceBase64?: string, audioBase64?: string) => {
         if (phaseRef.current !== 'active' || submittedRef.current) return;
+        if (!isOnline()) {
+            flagQueue.enqueue({ eventType, metadata, evidenceBase64, audioBase64 });
+            setPendingFlags(flagQueue.size());
+            return;
+        }
         const post = (type: string, meta?: Record<string, unknown>) =>
             api<{ autoSubmitted: boolean; rule?: string }>(
                 `/api/integrity/${attemptId}/event`,
@@ -102,8 +113,42 @@ export default function ExamPage() {
                 if (err instanceof ApiError && err.status === 409) return;
             }
         }
-        setUnsavedFlags(n => n + 1);
-    }, [attemptId, lockExam]);
+        // Still failing after the retries: keep the flag on this device and send it when the connection is back.
+        flagQueue.enqueue({ eventType, metadata, evidenceBase64, audioBase64 });
+        setPendingFlags(flagQueue.size());
+    }, [attemptId, lockExam, flagQueue]);
+
+    const flushingFlags = useRef<Promise<boolean> | null>(null);
+    const flushFlags = useCallback((): Promise<boolean> => {
+        // One flush at a time: the reconnect event, the 15-second timer and Submit can all fire together.
+        if (flushingFlags.current) return flushingFlags.current;
+        const run = (async (): Promise<boolean> => {
+            try { return await flushFlagsOnce(); } finally { flushingFlags.current = null; }
+        })();
+        flushingFlags.current = run;
+        return run;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [attemptId, lockExam, flagQueue]);
+
+    const flushFlagsOnce = useCallback(async (): Promise<boolean> => {
+        if (!isOnline() || flagQueue.size() === 0) return flagQueue.size() === 0;
+        const send = async (f: QueuedFlag, delaySeconds: number): Promise<SendResult> => {
+            try {
+                const res = await api<{ autoSubmitted: boolean; rule?: string }>(
+                    `/api/integrity/${attemptId}/event`,
+                    { method: 'POST', body: { eventType: f.eventType, metadata: { ...f.metadata, occurredAt: f.occurredAt, delayedSeconds: delaySeconds, replayed: true }, evidenceBase64: f.evidenceBase64, audioBase64: f.audioBase64 } }
+                );
+                if (res.autoSubmitted) lockExam(res.rule || 'Integrity rules were violated');
+                return 'sent';
+            } catch (err) {
+                if (err instanceof ApiError && [400, 401, 403, 409].includes(err.status)) return 'drop';
+                return 'retry';
+            }
+        };
+        const r = await flagQueue.drain(send);
+        setPendingFlags(r.left);
+        return r.left === 0;
+    }, [attemptId, lockExam, flagQueue]);
 
     const announceFlag = useCallback((type: string) => {
         const labels: Record<string, string> = {
@@ -148,7 +193,7 @@ export default function ExamPage() {
         submittedRef.current = true;
         setSubmitting(true);
         setSubmitError('');
-        const flushed = await flushSaves();
+        const flushed = (await flushSaves()) && (await flushFlags());
         if (!flushed) {
             submittedRef.current = false;
             setSubmitting(false);
@@ -164,7 +209,7 @@ export default function ExamPage() {
         }
         document.exitFullscreen().catch(() => {});
         navigate(`/results/${attemptId}`);
-    }, [attemptId, navigate, flushSaves]);
+    }, [attemptId, navigate, flushSaves, flushFlags]);
 
     useEffect(() => {
         let cancelled = false;
@@ -281,15 +326,16 @@ export default function ExamPage() {
             void submitExam();
         } else {
             void flushSaves();
+            void flushFlags();
         }
-    }, [online, flushSaves, submitExam]);
+    }, [online, flushSaves, flushFlags, submitExam]);
 
     useEffect(() => {
         const iv = setInterval(() => {
-            if (phaseRef.current === 'active') void flushSaves();
+            if (phaseRef.current === 'active') { void flushSaves(); void flushFlags(); }
         }, 15000);
         return () => clearInterval(iv);
-    }, [flushSaves]);
+    }, [flushSaves, flushFlags]);
 
     useEffect(() => {
         const onVis = () => {
@@ -473,9 +519,9 @@ export default function ExamPage() {
                                         : 'AI monitoring unavailable'}
                         </span>
                     )}
-                    {unsavedFlags > 0 && (
-                        <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full font-semibold align-middle bg-red-500/20 border border-red-400/50 text-red-200" title="These could not reach the server">
-                            {unsavedFlags} flag{unsavedFlags === 1 ? '' : 's'} not saved
+                    {pendingFlags > 0 && (
+                        <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full font-semibold align-middle bg-red-500/20 border border-red-400/50 text-red-200" title="Saved on this device; they are sent when your connection returns">
+                            {pendingFlags} flag{pendingFlags === 1 ? '' : 's'} waiting to sync
                         </span>
                     )}
                     {!online && (
@@ -504,7 +550,7 @@ export default function ExamPage() {
 
                 {!online && (
                     <div className="text-sm text-warm-ink bg-warm/15 border border-warm/45 rounded-lg px-4 py-3">
-                        You're offline — answers are saved on this device and will sync automatically when you reconnect.
+                        You're offline — answers and integrity records are saved on this device and will sync automatically when you reconnect.
                     </div>
                 )}
 
