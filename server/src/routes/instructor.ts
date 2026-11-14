@@ -335,6 +335,80 @@ router.get('/exams/:examId/export/csv', authenticate, async (req: any, res: Resp
     }
 });
 
+// Session data for one exam: "sessions" = one row per attempt, "events" = one row per integrity flag.
+// ?today=1 keeps only sessions started today, Lusaka time. In-progress sessions are included.
+const LUSAKA = 'Africa/Lusaka';
+const localTime = (col: string) => `to_char(${col} AT TIME ZONE 'UTC' AT TIME ZONE '${LUSAKA}', 'YYYY-MM-DD HH24:MI:SS')`;
+
+router.get('/exams/:examId/export/:kind', authenticate, async (req: any, res: Response) => {
+    if (!isInstructor(req, res)) return;
+    if (req.params.kind !== 'sessions' && req.params.kind !== 'events') return res.status(404).json({ error: 'Unknown export' });
+    try {
+        if (!(await ownExam(req, res))) return;
+        const today = req.query.today === '1' || req.query.today === 'true';
+        const exam = await pool.query('SELECT title FROM exams WHERE id = $1', [req.params.examId]);
+        const attempts = await pool.query(
+            `SELECT a.id, a.status, a.total_score, u.name AS student_name, u.email AS student_email,
+                    ${localTime('a.started_at')} AS started_local,
+                    ${localTime('a.submitted_at')} AS submitted_local,
+                    ROUND(EXTRACT(EPOCH FROM (a.submitted_at - a.started_at)) / 60.0, 1) AS minutes_taken,
+                    (SELECT COUNT(*) FROM answers w WHERE w.attempt_id = a.id) AS answers_saved,
+                    (SELECT COUNT(*) FROM webcam_snapshots s WHERE s.attempt_id = a.id) AS snapshots
+             FROM exam_attempts a JOIN users u ON a.student_id = u.id
+             WHERE a.exam_id = $1
+               AND (NOT $2::boolean OR (a.started_at AT TIME ZONE 'UTC' AT TIME ZONE '${LUSAKA}')::date = (now() AT TIME ZONE '${LUSAKA}')::date)
+             ORDER BY a.started_at, a.id`,
+            [req.params.examId, today]
+        );
+        const ids = attempts.rows.map((a: any) => a.id);
+        const events = await pool.query(
+            `SELECT e.attempt_id, e.event_type, ${localTime('e."timestamp"')} AS at_local, e.metadata
+             FROM integrity_events e WHERE e.attempt_id = ANY($1) ORDER BY e."timestamp", e.id`,
+            [ids]
+        );
+        const byAttempt = new Map<number, any[]>();
+        for (const ev of events.rows) {
+            if (!byAttempt.has(ev.attempt_id)) byAttempt.set(ev.attempt_id, []);
+            byAttempt.get(ev.attempt_id)!.push(ev);
+        }
+        let lines: string[];
+        if (req.params.kind === 'events') {
+            const who = new Map<number, any>(attempts.rows.map((a: any) => [a.id, a]));
+            lines = [['Attempt', 'Student name', 'Email', 'Flag type', 'Recorded at (Lusaka)', 'Happened at (device clock)', 'Seconds late', 'Sent after reconnect', 'Details'].map(escCsv).join(',')];
+            for (const ev of events.rows) {
+                const a = who.get(ev.attempt_id);
+                const m = ev.metadata && typeof ev.metadata === 'object' ? ev.metadata : {};
+                const { occurredAt, delayedSeconds, replayed, ...rest } = m as Record<string, unknown>;
+                lines.push([
+                    ev.attempt_id, a.student_name, a.student_email, ev.event_type, ev.at_local,
+                    occurredAt ?? '', delayedSeconds ?? '', replayed ? 'yes' : 'no',
+                    Object.keys(rest).length ? JSON.stringify(rest) : ''
+                ].map(escCsv).join(','));
+            }
+        } else {
+            const types = Array.from(new Set(events.rows.map((e: any) => e.event_type))).sort();
+            lines = [['Attempt', 'Student name', 'Email', 'Status', 'Started (Lusaka)', 'Submitted (Lusaka)', 'Minutes taken', 'Total score', 'Answers saved',
+                      'Snapshots', 'Flags total', 'Flags sent after reconnect', 'First flag (Lusaka)', ...types.map(t => `Flags: ${t}`)].map(escCsv).join(',')];
+            for (const a of attempts.rows) {
+                const evs = byAttempt.get(a.id) || [];
+                const late = evs.filter(e => e.metadata && e.metadata.replayed).length;
+                lines.push([
+                    a.id, a.student_name, a.student_email, String(a.status).replace('_', ' '), a.started_local, a.submitted_local ?? '', a.minutes_taken ?? '',
+                    a.total_score ?? '', a.answers_saved, a.snapshots, evs.length, late, evs[0]?.at_local ?? '',
+                    ...types.map(t => evs.filter(e => e.event_type === t).length)
+                ].map(escCsv).join(','));
+            }
+        }
+        const safeTitle = (exam.rows[0].title as string).replace(/[^\w\s-]/g, '').replace(/\s+/g, '_');
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeTitle || 'exam'}_${req.params.kind}${today ? '_today' : ''}.csv"`);
+        res.send('\uFEFF' + lines.join('\r\n'));
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to export session data' });
+    }
+});
+
 function escCsv(v: any): string {
     const s = String(v ?? '');
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

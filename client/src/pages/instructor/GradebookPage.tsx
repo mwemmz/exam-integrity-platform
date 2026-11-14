@@ -111,6 +111,25 @@ export default function GradebookPage() {
         }
     };
 
+    const [todayOnly, setTodayOnly] = useState(false);
+    const exportData = async (kind: 'sessions' | 'events') => {
+        try {
+            const res = await fetch(`${BASE}/api/instructor/exams/${examId}/export/${kind}${todayOnly ? '?today=1' : ''}`, {
+                headers: { Authorization: `Bearer ${getToken()}` }
+            });
+            if (!res.ok) throw new Error('Export failed');
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `exam_${examId}_${kind}${todayOnly ? '_today' : ''}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to export');
+        }
+    };
+
     const pill = (status: string) => {
         if (status === 'auto_submitted') return 'bg-danger/10 text-danger border border-danger/25';
         if (status === 'submitted') return 'bg-ok/10 text-ok border border-ok/30';
@@ -127,6 +146,9 @@ export default function GradebookPage() {
                 <div className="flex gap-2 flex-wrap">
                     <ExamNav examId={examId} current="gradebook" />
                     <button onClick={() => void exportCsv()} className="btn-soft px-3 py-1.5 text-xs">Export CSV</button>
+                    <button onClick={() => void exportData('sessions')} className="btn-soft px-3 py-1.5 text-xs">Download sessions</button>
+                    <button onClick={() => void exportData('events')} className="btn-soft px-3 py-1.5 text-xs">Download flags</button>
+                    <label className="flex items-center gap-1.5 text-xs text-on-canvas"><input type="checkbox" checked={todayOnly} onChange={e => setTodayOnly(e.target.checked)} /> Today only</label>
                 </div>
             </div>
             {error && <div className="text-sm text-danger bg-danger/8 border border-danger/25 rounded-lg px-3 py-2">{error}</div>}
