@@ -8,7 +8,7 @@ types.setTypeParser(1114, (value: string) => new Date(value.replace(' ', 'T') + 
 export const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.DATABASE_URL && !process.env.DATABASE_URL.includes('localhost')
-        ? { rejectUnauthorized: false }
+        ? { rejectUnauthorized: process.env.DB_SSL_STRICT === 'true' } // set DB_SSL_STRICT=true on Render once the database certificate is confirmed to verify
         : undefined
 });
 pool.on('connect', client => { client.query("SET TIME ZONE 'UTC'").catch(() => {}); });
