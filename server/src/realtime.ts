@@ -1,3 +1,4 @@
+import { corsOptions } from './cors';
 import { Server, Socket } from 'socket.io';
 import http from 'http';
 import jwt from 'jsonwebtoken';
@@ -8,7 +9,7 @@ let io: Server | null = null;
 import { JWT_SECRET } from './config';
 
 export function initRealtime(server: http.Server): Server {
-    io = new Server(server, { cors: { origin: '*' }, transports: ['websocket', 'polling'] });
+    io = new Server(server, { cors: corsOptions, transports: ['websocket', 'polling'] });
 
     io.use((socket, next) => {
         try {

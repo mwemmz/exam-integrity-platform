@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { corsOptions } from './cors';
 import path from 'path';
 import http from 'http';
 import authRoutes from './routes/auth';
@@ -24,7 +25,7 @@ const app = express();
 try { fs.mkdirSync(UPLOADS_DIR, { recursive: true }); } catch (e) { console.warn('[config] cannot create UPLOADS_DIR', UPLOADS_DIR, e); }
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors());
+app.use(cors(corsOptions));
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: false }));
