@@ -151,6 +151,9 @@ export default function AttemptDetailPage() {
         proctor_unavailable: 'border-warm/45 bg-warm/10 text-warm-ink',
         policy_flagged: 'border-warm/45 bg-warm/10 text-warm-ink',
         window_away: 'border-warm/45 bg-warm/10 text-warm-ink',
+        second_monitor: 'border-danger/30 bg-danger/8 text-danger',
+        second_device: 'border-danger/30 bg-danger/8 text-danger',
+        network_changed: 'border-warm/45 bg-warm/10 text-warm-ink',
         tab_switch: 'border-ink-2/15 bg-ink-2/5 text-ink-2',
         fullscreen_exit: 'border-ink-2/15 bg-ink-2/5 text-ink-2',
         paste_blocked: 'bg-ink/4 border border-line text-muted'
@@ -161,6 +164,9 @@ export default function AttemptDetailPage() {
         multi_face: 'Multiple faces',
         phone_detected: 'Phone / other device',
         window_away: 'Left the exam window',
+        second_monitor: 'Second monitor connected',
+        second_device: 'Exam opened on a different device',
+        network_changed: 'Network changed during the exam',
         voice_detected: 'Voice / loud noise',
         gaze_away: 'Looked away from screen',
         camera_blocked: 'Camera covered / blocked',
@@ -170,7 +176,7 @@ export default function AttemptDetailPage() {
         fullscreen_exit: 'Full-screen exit',
         paste_blocked: 'Paste blocked'
     };
-    const flagEventTypes: Array<keyof typeof eventLabels> = ['auto_submit_triggered', 'face_missing', 'multi_face', 'phone_detected', 'window_away', 'voice_detected', 'gaze_away', 'camera_blocked'];
+    const flagEventTypes: Array<keyof typeof eventLabels> = ['auto_submit_triggered', 'face_missing', 'multi_face', 'phone_detected', 'window_away', 'second_monitor', 'second_device', 'network_changed', 'voice_detected', 'gaze_away', 'camera_blocked'];
 
     return (
         <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">

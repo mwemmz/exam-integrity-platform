@@ -4,6 +4,7 @@ import { pool } from '../db';
 import { authenticate } from '../middleware/auth';
 
 const router = Router();
+import { cleanNetworks, newAccessCode } from './attempts/labNetwork';
 
 // An exam allows one attempt per student unless the instructor sets more (practice or testing). Clamped to 1-10.
 function cleanMaxAttempts(v: unknown): number {
@@ -13,6 +14,7 @@ function cleanMaxAttempts(v: unknown): number {
 
 const EXAM_COLS = `e.id, e.institution_id, e.instructor_id, e.title, e.description, e.time_limit_minutes,
     e.starts_at, e.ends_at, e.randomize_order, e.published, e.grades_released, e.proctoring_policy, e.max_attempts,
+    (e.access_code IS NOT NULL) AS requires_code, (e.lab_networks IS NOT NULL) AS lab_only,
     CASE WHEN e.published THEN 'published' ELSE 'draft' END AS status`;
 
 router.get('/', authenticate, async (req: any, res: Response) => {
@@ -20,7 +22,7 @@ router.get('/', authenticate, async (req: any, res: Response) => {
         let result;
         if (req.user.role === 'instructor') {
             result = await pool.query(
-                `SELECT ${EXAM_COLS},
+                `SELECT ${EXAM_COLS}, e.access_code, e.lab_networks,
                         COALESCE(json_agg(DISTINCT g.name) FILTER (WHERE g.id IS NOT NULL), '[]') AS assigned_groups
                  FROM exams e
                  LEFT JOIN exam_assignments ea ON ea.exam_id = e.id
@@ -115,7 +117,7 @@ router.post('/', authenticate, async (req: any, res: Response) => {
         return res.status(403).json({ error: 'Unauthorized' });
     }
 
-    const { title, description, timeLimitMinutes, startsAt, endsAt, randomizeOrder, webcamEnabled, proctoringPolicy, maxAttempts, groupIds, questions } = req.body;
+    const { title, description, timeLimitMinutes, startsAt, endsAt, randomizeOrder, webcamEnabled, proctoringPolicy, maxAttempts, labNetworks, requireCode, groupIds, questions } = req.body;
 
     if (!title || !Array.isArray(questions)) {
         return res.status(400).json({ error: 'Title and questions are required' });
@@ -125,9 +127,10 @@ router.post('/', authenticate, async (req: any, res: Response) => {
     try {
         await client.query('BEGIN');
         const examResult = await client.query(
-            `INSERT INTO exams (institution_id, instructor_id, title, description, time_limit_minutes, starts_at, ends_at, randomize_order, webcam_enabled, proctoring_policy, max_attempts)
-             VALUES ((SELECT institution_id FROM users WHERE id = $1), $1, $2, $3, $4, $5, $6, $7, COALESCE($8, FALSE), $9, $10) RETURNING id`,
-            [req.user.userId, title, description || null, timeLimitMinutes || 60, startsAt || null, endsAt || null, !!randomizeOrder, webcamEnabled ?? null, proctoringPolicy === 'flag_only' ? 'flag_only' : 'auto_submit', cleanMaxAttempts(maxAttempts)]
+            `INSERT INTO exams (institution_id, instructor_id, title, description, time_limit_minutes, starts_at, ends_at, randomize_order, webcam_enabled, proctoring_policy, max_attempts, lab_networks, access_code)
+             VALUES ((SELECT institution_id FROM users WHERE id = $1), $1, $2, $3, $4, $5, $6, $7, COALESCE($8, FALSE), $9, $10, $11, $12) RETURNING id`,
+            [req.user.userId, title, description || null, timeLimitMinutes || 60, startsAt || null, endsAt || null, !!randomizeOrder, webcamEnabled ?? null, proctoringPolicy === 'flag_only' ? 'flag_only' : 'auto_submit', cleanMaxAttempts(maxAttempts),
+             cleanNetworks(labNetworks), requireCode ? newAccessCode() : null]
         );
         const examId = examResult.rows[0].id;
 
@@ -163,7 +166,7 @@ router.post('/', authenticate, async (req: any, res: Response) => {
 
 router.put('/:id', authenticate, async (req: any, res: Response) => {
     if (req.user.role !== 'instructor') return res.status(403).json({ error: 'Unauthorized' });
-    const { title, description, timeLimitMinutes, startsAt, endsAt, proctoringPolicy, maxAttempts, groupIds, questions } = req.body;
+    const { title, description, timeLimitMinutes, startsAt, endsAt, proctoringPolicy, maxAttempts, labNetworks, requireCode, groupIds, questions } = req.body;
     if (!title || !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
     if (questions !== undefined && (!Array.isArray(questions) || questions.length === 0)) {
         return res.status(400).json({ error: 'At least one question is required' });
@@ -181,11 +184,23 @@ router.put('/:id', authenticate, async (req: any, res: Response) => {
 
         await client.query('BEGIN');
         await client.query(
-            `UPDATE exams SET title=$1, description=$2, time_limit_minutes=$3, starts_at=$4, ends_at=$5, proctoring_policy=$6, max_attempts=COALESCE($8, max_attempts) WHERE id=$7`,
+            `UPDATE exams SET title=$1, description=$2, time_limit_minutes=$3, starts_at=$4, ends_at=$5, proctoring_policy=$6, max_attempts=COALESCE($8, max_attempts), randomize_order=COALESCE($9, randomize_order) WHERE id=$7`,
             [String(title).trim(), description || null, timeLimitMinutes || 60, startsAt || null, endsAt || null,
              proctoringPolicy === 'flag_only' ? 'flag_only' : 'auto_submit', req.params.id,
-             maxAttempts === undefined ? null : cleanMaxAttempts(maxAttempts)]
+             maxAttempts === undefined ? null : cleanMaxAttempts(maxAttempts),
+             // the paper layout is fixed once students have started
+             attempts.rows[0].n > 0 || req.body.randomizeOrder === undefined ? null : !!req.body.randomizeOrder]
         );
+        // Exam-room mode: the networks and the invigilator's code. An existing code is kept while the switch stays on.
+        if (labNetworks !== undefined) {
+            await client.query('UPDATE exams SET lab_networks=$1 WHERE id=$2', [cleanNetworks(labNetworks), req.params.id]);
+        }
+        if (requireCode !== undefined) {
+            await client.query(
+                'UPDATE exams SET access_code = CASE WHEN $1::boolean THEN COALESCE(access_code, $2) ELSE NULL END WHERE id=$3',
+                [!!requireCode, newAccessCode(), req.params.id]
+            );
+        }
 
         if (questions !== undefined) {
             await client.query('DELETE FROM questions WHERE exam_id=$1', [req.params.id]);
@@ -232,10 +247,11 @@ router.post('/:id/duplicate', authenticate, async (req: any, res: Response) => {
 
         await client.query('BEGIN');
         const copyRes = await client.query(
-            `INSERT INTO exams (institution_id, instructor_id, title, description, time_limit_minutes, starts_at, ends_at, randomize_order, webcam_enabled, proctoring_policy, max_attempts, published, grades_released)
-             VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, COALESCE($7, FALSE), $8, $9, FALSE, FALSE)
+            `INSERT INTO exams (institution_id, instructor_id, title, description, time_limit_minutes, starts_at, ends_at, randomize_order, webcam_enabled, proctoring_policy, max_attempts, lab_networks, access_code, published, grades_released)
+             VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, COALESCE($7, FALSE), $8, $9, $10, $11, FALSE, FALSE)
              RETURNING id`,
-            [src.institution_id, req.user.userId, `${src.title} (Copy)`, src.description, src.time_limit_minutes, src.randomize_order, src.webcam_enabled, src.proctoring_policy || 'auto_submit', src.max_attempts || 1]
+            [src.institution_id, req.user.userId, `${src.title} (Copy)`, src.description, src.time_limit_minutes, src.randomize_order, src.webcam_enabled, src.proctoring_policy || 'auto_submit', src.max_attempts || 1,
+             src.lab_networks, src.access_code ? newAccessCode() : null]
         );
         const examId = copyRes.rows[0].id;
 

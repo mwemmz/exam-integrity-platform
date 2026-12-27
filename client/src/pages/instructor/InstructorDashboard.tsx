@@ -12,6 +12,9 @@ interface Exam {
     assigned_groups?: string[];
     proctoring_policy?: string;
     max_attempts?: number;
+    randomize_order?: boolean;
+    access_code?: string | null;
+    lab_networks?: string | null;
 }
 
 interface DraftQ {
@@ -67,6 +70,10 @@ export default function InstructorDashboard() {
     const [timeLimit, setTimeLimit] = useState('60');
     const [policy, setPolicy] = useState<'auto_submit' | 'flag_only'>('auto_submit');
     const [maxAttempts, setMaxAttempts] = useState('1');
+    const [randomize, setRandomize] = useState(true);
+    const [labNets, setLabNets] = useState('');
+    const [needCode, setNeedCode] = useState(false);
+    const [shownCode, setShownCode] = useState('');
     const [questions, setQuestions] = useState<DraftQ[]>([]);
     const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
     const [saving, setSaving] = useState(false);
@@ -180,6 +187,8 @@ export default function InstructorDashboard() {
             setTimeLimit(String(e.time_limit_minutes || 60));
             setPolicy(e.proctoring_policy === 'flag_only' ? 'flag_only' : 'auto_submit');
             setMaxAttempts(String(e.max_attempts || 1));
+            setRandomize(e.randomize_order !== false);
+            setLabNets(e.lab_networks || ''); setNeedCode(!!e.access_code); setShownCode(e.access_code || '');
             setSelectedGroupIds(gids);
             setQuestions(qs.map(q => ({
                 type: q.type, prompt: q.prompt, points: q.points,
@@ -198,7 +207,7 @@ export default function InstructorDashboard() {
 
     const cancelForm = () => {
         setShowForm(false); setEditingId(null); setQuestionsLocked(false);
-        setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setQuestions([]); setSelectedGroupIds([]);
+        setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setRandomize(true); setLabNets(''); setNeedCode(false); setShownCode(''); setQuestions([]); setSelectedGroupIds([]);
     };
 
     const createExam = async () => {
@@ -222,7 +231,9 @@ export default function InstructorDashboard() {
                     title,
                     description,
                     timeLimitMinutes: Number(timeLimit) || null,
-                    randomizeOrder: false,
+                    randomizeOrder: randomize,
+                    labNetworks: labNets,
+                    requireCode: needCode,
                     proctoringPolicy: policy,
                     maxAttempts: Math.max(1, Math.min(10, Number(maxAttempts) || 1)),
                     groupIds: selectedGroupIds,
@@ -237,7 +248,7 @@ export default function InstructorDashboard() {
                     }))
                 }
             });
-            setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setQuestions([]); setSelectedGroupIds([]); setShowForm(false); setEditingId(null); setQuestionsLocked(false);
+            setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setRandomize(true); setLabNets(''); setNeedCode(false); setShownCode(''); setQuestions([]); setSelectedGroupIds([]); setShowForm(false); setEditingId(null); setQuestionsLocked(false);
             loadExams();
         } catch (err) {
             setError(err instanceof Error ? err.message : (editingId ? 'Failed to save exam' : 'Failed to create exam'));
@@ -436,6 +447,22 @@ export default function InstructorDashboard() {
                             <input id="exam-max-attempts" name="maxAttempts" type="number" min="1" max="10" aria-label="Attempts allowed per student" value={maxAttempts} onChange={e => setMaxAttempts(e.target.value)} className="input-glass w-20" />
                             <span>1 = real exam; more for practice or testing</span>
                         </label>
+                        <label className="text-xs text-muted flex items-center gap-2 col-span-3 sm:col-span-2">
+                            <input type="checkbox" checked={randomize} onChange={e => setRandomize(e.target.checked)} className="accent-accent" />
+                            Different paper for every student (questions and answer options shuffled)
+                        </label>
+                        <div className="col-span-3 rounded-lg border border-line p-3 space-y-2">
+                            <p className="text-sm font-bold text-ink">Exam-room mode (optional)</p>
+                            <input aria-label="Allowed exam room networks" value={labNets} onChange={e => setLabNets(e.target.value)}
+                                placeholder="Room network address(es), e.g. 41.63.10.20, 196.1.2.0/24 — leave blank to allow any network" className="input-glass w-full" />
+                            <label className="text-xs text-muted flex items-center gap-2">
+                                <input type="checkbox" checked={needCode} onChange={e => setNeedCode(e.target.checked)} className="accent-accent" />
+                                Students need a code that the invigilator reads out in the room
+                                {needCode && shownCode && <span className="font-mono font-extrabold text-ink tracking-widest">{shownCode}</span>}
+                                {needCode && !shownCode && <span>(shown here after you save)</span>}
+                            </label>
+                            <p className="text-xs text-muted">With these on, the exam can only be started or resumed from that room's network, and only with the code. Use it with the locked lab setup in <span className="font-mono">lab-kiosk/</span>.</p>
+                        </div>
                         <textarea id="exam-description" name="description" aria-label="Exam description" value={description} onChange={e => setDescription(e.target.value)} placeholder="Instructions / description" rows={2} className="input-glass col-span-3 resize-none" />
                     </div>
 

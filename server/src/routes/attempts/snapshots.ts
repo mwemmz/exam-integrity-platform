@@ -1,3 +1,4 @@
+import { noteSession } from './sessionGuard';
 import crypto from 'crypto';
 import { Router } from 'express';
 import { pool } from '../../db';
@@ -30,6 +31,7 @@ router.post('/:attemptId/snapshot', authenticate, async (req: any, res) => {
             [attemptId, req.user.userId]
         );
         if (!owned.rows.length) return res.status(403).json({ error: 'Not your active attempt' });
+        void noteSession(req, attemptId);
 
         // Guard against a runaway client: at most one routine snapshot per MIN_GAP_SECONDS and MAX_PER_ATTEMPT in total.
         const recent = await pool.query(

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, getAuthUser } from '../../lib/api';
 import { startProctoring, type ProctorStatus } from '../../lib/proctor';
 import { startLiveMonitor } from '../../lib/liveMonitor';
+import { shuffled, optionOrder } from '../../lib/shuffle';
 import { eventLabel } from '../../lib/flagLabels';
 import { createFlagQueue, type SendResult, type QueuedFlag } from '../../lib/flagQueue';
 import { isOnline, loadAnswers, persistAnswers, clearAnswers, loadDirty, persistDirty, clearDirty } from '../../lib/offline';
@@ -55,6 +56,7 @@ export default function ExamPage() {
     const [proctorNote, setProctorNote] = useState('');
     const [banner, setBanner] = useState('');
     const [spotCheck, setSpotCheck] = useState(false);
+    const [randomized, setRandomized] = useState(false);
     const [flagToast, setFlagToast] = useState('');
     const [pendingFlags, setPendingFlags] = useState(0);
     const flagQueue = useMemo(() => {
@@ -238,8 +240,12 @@ export default function ExamPage() {
                     deadlineRef.current = end;
                     setRemaining(Math.max(0, Math.round((end - Date.now()) / 1000)));
                 }
-                const qs = await api<Question[]>(`/api/exams/${examId}/questions`);
+                const qs0 = await api<Question[]>(`/api/exams/${examId}/questions`);
+                // Different paper per student: question order is shuffled per attempt when the exam asks for it.
+                const exInfo = await api<{ randomize_order?: boolean }>(`/api/exams/${examId}`).catch(() => ({ randomize_order: false }));
+                const qs = exInfo.randomize_order ? shuffled(qs0, Number(attemptId) || 1) : qs0;
                 if (!cancelled) {
+                    setRandomized(!!exInfo.randomize_order);
                     setQuestions(qs);
                     setPhase('active');
                 }
@@ -528,6 +534,24 @@ export default function ExamPage() {
         };
     }, [webcamEnabled, audioEnabled, attemptId, logEvent, announceFlag, examOver]);
 
+    // A second (extended) monitor is flagged. Chrome and Edge report it without any prompt; other browsers say nothing.
+    useEffect(() => {
+        if (examOver || phase !== 'active') return;
+        const scr = window.screen as Screen & EventTarget & { isExtended?: boolean };
+        let lastLogged = 0;
+        const check = () => {
+            if (scr.isExtended === true && Date.now() - lastLogged > 60000) {
+                lastLogged = Date.now();
+                setFlagToast('A second screen is connected. Please disconnect it.');
+                void logEvent('second_monitor', {});
+            }
+        };
+        check();
+        scr.addEventListener('change', check);
+        const iv = setInterval(check, 15000);
+        return () => { scr.removeEventListener('change', check); clearInterval(iv); };
+    }, [examOver, phase, logEvent]);
+
     const updateAnswer = (qid: number, value: string) => {
         setAnswers(prev => {
             const next = { ...prev, [qid]: value };
@@ -672,7 +696,7 @@ export default function ExamPage() {
 
                         {q.type === 'mcq' && (
                             <div className="space-y-1.5">
-                                {(q.options || []).map((opt, idx) => (
+                                {(randomized ? optionOrder((q.options || []).length, Number(attemptId) || 1, q.id) : (q.options || []).map((_, k) => k)).map(idx => ({ idx, opt: (q.options || [])[idx] })).map(({ idx, opt }) => (
                                     <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer rounded-lg px-2 -mx-2 py-1 transition-colors hover:bg-accent/5 text-ink-soft">
                                         <input
                                             type="checkbox"

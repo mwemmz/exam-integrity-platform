@@ -84,7 +84,7 @@ const AUDIO_EXT: Record<string, string> = { webm: 'webm', mp4: 'm4a', ogg: 'ogg'
 
 router.post('/:attemptId/event', authenticate, async (req: any, res: Response) => {
     const { eventType, metadata, evidenceBase64, audioBase64 } = req.body;
-    const validEvents = ['tab_switch', 'fullscreen_exit', 'window_away', 'paste_blocked', 'face_missing', 'multi_face', 'phone_detected', 'voice_detected', 'gaze_away', 'camera_blocked', 'proctor_unavailable'];
+    const validEvents = ['tab_switch', 'fullscreen_exit', 'window_away', 'paste_blocked', 'face_missing', 'multi_face', 'phone_detected', 'voice_detected', 'gaze_away', 'camera_blocked', 'proctor_unavailable', 'second_monitor'];
     if (!validEvents.includes(eventType)) {
         return res.status(400).json({ error: 'Invalid event type' });
     }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { iceServers } from '../../lib/liveMonitor';
+import { fileUrl } from '../../lib/api';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import ExamNav from '../../components/ExamNav';
@@ -44,7 +45,7 @@ export default function LiveDashboard() {
     const [error, setError] = useState('');
     const [toast, setToast] = useState('');
     const [frames, setFrames] = useState<Record<number, { image: string; at: number }>>({});
-    const [watching, setWatching] = useState<{ id: number; name: string; state: 'asking' | 'live' | 'ended' } | null>(null);
+    const [watching, setWatching] = useState<{ id: number; name: string; state: 'asking' | 'live' | 'ended'; startPhoto?: string } | null>(null);
     const callVideo = useRef<HTMLVideoElement | null>(null);
     const callPc = useRef<RTCPeerConnection | null>(null);
     const callPeer = useRef('');
@@ -149,6 +150,12 @@ export default function LiveDashboard() {
         callPc.current = null;
         setWatching({ id: r.studentId, name: r.studentName, state: 'asking' });
         getSocket()?.emit('spot_request', { examId: Number(examId), studentId: r.studentId });
+        // The first photo of the sitting, so the invigilator can check the person on camera is the one who started.
+        if (r.attemptId) {
+            api<{ snapshots: Array<{ image_url: string }> }>(`/api/instructor/exams/${examId}/attempts/${r.attemptId}`)
+                .then(d => { const f = d.snapshots?.[0]?.image_url; if (f) setWatching(w => (w && w.id === r.studentId ? { ...w, startPhoto: fileUrl(f) } : w)); })
+                .catch(() => {});
+        }
         setTimeout(() => setWatching(w => (w && w.id === r.studentId && w.state === 'asking' ? { ...w, state: 'ended' } : w)), 20000);
     };
     const stopWatching = () => {
@@ -279,7 +286,15 @@ export default function LiveDashboard() {
                             <h3 className="font-extrabold text-ink">{watching.name} — live</h3>
                             <button onClick={stopWatching} className="btn-light px-3 py-1 text-sm">Close</button>
                         </div>
-                        <video ref={callVideo} autoPlay playsInline className="w-full rounded-lg bg-black aspect-[4/3]" />
+                        <div className="flex gap-3 items-start">
+                            <video ref={callVideo} autoPlay playsInline className="flex-1 min-w-0 rounded-lg bg-black aspect-[4/3]" />
+                            {watching.startPhoto && (
+                                <figure className="w-28 shrink-0">
+                                    <img src={watching.startPhoto} alt="Photo from the start of the exam" className="w-full rounded-lg border border-line" />
+                                    <figcaption className="text-[11px] text-muted mt-1">At the start of the exam. Is it the same person?</figcaption>
+                                </figure>
+                            )}
+                        </div>
                         <p className="text-xs text-muted">
                             {watching.state === 'asking' && 'Asking the student’s browser to connect… the student is told you are watching.'}
                             {watching.state === 'live' && 'Live. The student sees a notice that you are watching. Nothing is recorded.'}

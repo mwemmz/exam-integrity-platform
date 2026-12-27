@@ -93,3 +93,11 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS proctoring_policy VARCHAR(20) DEFAULT
 
 -- 11. Attempts allowed per student: 1 for a real exam; an instructor can allow more for practice or testing
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 1;
+
+-- 12. Session binding: which browser/network an attempt is running from, so a second device or a network change is noticed
+ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS device_id VARCHAR(64);
+ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS last_ip VARCHAR(64);
+
+-- 13. Exam-room mode: only start from the room's network, and only with the invigilator's code
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS lab_networks TEXT;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS access_code VARCHAR(16);

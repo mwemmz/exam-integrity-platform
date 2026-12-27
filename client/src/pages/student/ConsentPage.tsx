@@ -10,6 +10,7 @@ export default function ConsentPage() {
     const [webcamOk, setWebcamOk] = useState<boolean | null>(null);
     const [audioOk, setAudioOk] = useState<boolean | null>(null);
     const [busy, setBusy] = useState(false);
+    const [code, setCode] = useState('');
     const [error, setError] = useState('');
     const [lightNote, setLightNote] = useState('');
     const [lightAcknowledged, setLightAcknowledged] = useState(false);
@@ -80,7 +81,7 @@ export default function ConsentPage() {
                     setAudioOk(false); // denied: continue without voice detection
                 }
             }
-            const data = await api<{ attemptId: number }>(`/api/attempts/${examId}/start`, { method: 'POST' });
+            const data = await api<{ attemptId: number }>(`/api/attempts/${examId}/start`, { method: 'POST', body: { accessCode: code } });
             navigate(`/exam/${data.attemptId}/take/${examId}`, { state: { webcamEnabled: !!webcamOk, audioEnabled: !!audioOk } });
         } catch (err: any) {
             setError(err.message || 'Could not start the exam');
@@ -132,6 +133,13 @@ export default function ConsentPage() {
                     The exam has a time limit of <strong className="text-ink-2">{exam?.time_limit_minutes ?? '—'} minutes</strong> once started, answers auto-save periodically, and the exam submits automatically when time runs out. If too many integrity violations occur, your exam is submitted automatically.
                 </div>
 
+                {exam?.requires_code && (
+                    <div className="mb-4">
+                        <label htmlFor="exam-code" className="label">Exam code (the invigilator will read it out)</label>
+                        <input id="exam-code" value={code} onChange={e => setCode(e.target.value.toUpperCase())} maxLength={16} autoComplete="off"
+                            className="input-glass font-mono tracking-widest uppercase w-48" placeholder="e.g. K7M2QX" />
+                    </div>
+                )}
                 {lightNote && <div className="mb-4 text-sm text-warm-ink bg-warm/12 border border-warm/40 rounded-lg px-3 py-2">{lightNote} You can also start anyway.</div>}
                 {error && <div className="mb-4 text-sm text-danger bg-danger/8 border border-danger/25 rounded-lg px-3 py-2">{error}</div>}
 

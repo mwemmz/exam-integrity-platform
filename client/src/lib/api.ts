@@ -24,6 +24,18 @@ export function setToken(token: string | null) {
     } catch { /* storage unavailable */ }
 }
 
+// A random id for this browser, sent with every request so the server can tell when an exam moves to another device.
+export function deviceId(): string {
+    try {
+        let id = localStorage.getItem('eip_device');
+        if (!id) {
+            id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()).replace(/[^A-Za-z0-9-]/g, '');
+            localStorage.setItem('eip_device', id);
+        }
+        return id;
+    } catch { return ''; }
+}
+
 export interface JwtPayload {
     userId: number;
     role: string;
@@ -62,6 +74,7 @@ export async function api<T = any>(path: string, options: { method?: string; bod
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
+    headers['X-Device-Id'] = deviceId();
 
     const res = await fetch(`${BASE}${path}`, {
         method: options.method || 'GET',

@@ -1,0 +1,24 @@
+{
+  "DeveloperToolsAvailability": 2,
+  "IncognitoModeAvailability": 1,
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddProfileEnabled": false,
+  "ExtensionInstallBlocklist": ["*"],
+  "URLBlocklist": ["*"],
+  "URLAllowlist": [
+    "https://exam-integrity-client.onrender.com",
+    "https://exam-integrity-server.onrender.com"
+  ],
+  "PrintingEnabled": false,
+  "DownloadRestrictions": 3,
+  "AllowFileSelectionDialogs": false,
+  "TaskManagerEndProcessEnabled": false,
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "TranslateEnabled": false,
+  "DefaultPopupsSetting": 2,
+  "VideoCaptureAllowedUrls": ["https://exam-integrity-client.onrender.com"],
+  "AudioCaptureAllowedUrls": ["https://exam-integrity-client.onrender.com"],
+  "BackgroundModeEnabled": false
+}

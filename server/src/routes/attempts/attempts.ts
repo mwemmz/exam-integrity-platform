@@ -4,17 +4,32 @@ import { pool } from '../../db';
 import { passbackAttempt } from '../lti';
 import { authenticate } from '../../middleware/auth';
 import { broadcastAttemptUpdate } from '../../realtime';
+import { noteSession } from './sessionGuard';
+import { inNetwork } from './labNetwork';
 
 const router = Router();
 
 router.post('/:examId/start', authenticate, async (req: any, res: Response) => {
     try {
+        // Exam-room mode: the exam can only be started or resumed from the room's network.
+        const room = await pool.query('SELECT lab_networks, access_code FROM exams WHERE id = $1', [req.params.examId]);
+        const labNets = room.rows[0]?.lab_networks ? String(room.rows[0].lab_networks).split(/[,\s]+/).filter(Boolean) : [];
+        if (labNets.length && !inNetwork(String(req.ip || ''), labNets)) {
+            return res.status(403).json({ error: 'This exam can only be taken in the exam room, on the exam room network.' });
+        }
         const existing = await pool.query(
             "SELECT id, end_time FROM exam_attempts WHERE exam_id = $1 AND student_id = $2 AND status = 'in_progress'",
             [req.params.examId, req.user.userId]
         );
         if (existing.rows.length) {
+            await noteSession(req, existing.rows[0].id);
             return res.json({ attemptId: existing.rows[0].id, endTime: existing.rows[0].end_time, resumed: true });
+        }
+
+        // The invigilator reads this code out in the room; a new attempt cannot begin without it.
+        const wanted = room.rows[0]?.access_code;
+        if (wanted && String(req.body?.accessCode || '').trim().toUpperCase() !== wanted) {
+            return res.status(403).json({ error: 'Wrong or missing exam code. Ask the invigilator for the code.', needsCode: true });
         }
 
         // Same visibility rule as the exam list: published, and either open to everyone or assigned to one of the student's groups.
@@ -72,6 +87,7 @@ router.post('/:examId/start', authenticate, async (req: any, res: Response) => {
                 : `You have used all ${maxAttempts} attempts for this exam.` });
         }
         const attemptId = result.rows[0].id;
+        await noteSession(req, attemptId);
         await broadcastAttemptUpdate(req.params.examId, attemptId);
         res.status(201).json({ attemptId, endTime: endTime.toISOString(), timeLimitMinutes: limitMinutes, resumed: false });
     } catch (error) {
@@ -113,6 +129,7 @@ router.post('/:attemptId/answer', authenticate, async (req: any, res: Response) 
             return res.status(409).json({ error: 'Time is up' });
         }
         if (attempt.rows[0].status === 'in_progress') {
+            void noteSession(req, req.params.attemptId);
             const own = await pool.query('SELECT 1 FROM questions WHERE id = $1 AND exam_id = $2', [questionId, attempt.rows[0].exam_id]);
             if (!own.rows.length) return res.status(400).json({ error: 'Question does not belong to this exam' });
         }
