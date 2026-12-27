@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, setToken, getAuthUser } from '../lib/api';
+import { api, setToken, setFileToken, getAuthUser } from '../lib/api';
 import ThemeDots from '../components/ThemeDots';
 
 function consumeSessionExpiredFlag(): boolean {
@@ -30,12 +30,12 @@ export default function LoginPage({ onAuthed }: { onAuthed: () => void }) {
         setBusy(true);
         try {
             if (mode === 'login') {
-                const data = await api<{ token: string }>('/api/auth/login', { method: 'POST', body: { email, password } });
-                setToken(data.token);
+                const data = await api<{ token: string; fileToken?: string }>('/api/auth/login', { method: 'POST', body: { email, password } });
+                setToken(data.token); setFileToken(data.fileToken ?? null);
             } else {
                 await api('/api/auth/register', { method: 'POST', body: { name, email, password, role } });
-                const data = await api<{ token: string }>('/api/auth/login', { method: 'POST', body: { email, password } });
-                setToken(data.token);
+                const data = await api<{ token: string; fileToken?: string }>('/api/auth/login', { method: 'POST', body: { email, password } });
+                setToken(data.token); setFileToken(data.fileToken ?? null);
             }
             onAuthed();
             const user = getAuthUser();

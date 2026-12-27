@@ -18,6 +18,7 @@ import helmet from 'helmet';
 import fs from 'fs';
 import rateLimit from 'express-rate-limit';
 import { UPLOADS_DIR } from './config';
+import { guardUploads } from './routes/uploadsGuard';
 
 const app = express();
 try { fs.mkdirSync(UPLOADS_DIR, { recursive: true }); } catch (e) { console.warn('[config] cannot create UPLOADS_DIR', UPLOADS_DIR, e); }
@@ -32,7 +33,7 @@ app.get('/', (_req, res) => {
     res.json({ status: 'ok', service: 'exam-integrity-server', commit: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7) });
 });
 
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/uploads', guardUploads, express.static(UPLOADS_DIR));
 app.use('/static', express.static(path.join(__dirname, '../static')));
 
 // Only failed attempts count: a whole class often shares one campus IP, and successful logins must not lock them out.

@@ -7,6 +7,8 @@ import jwt from 'jsonwebtoken';
 const router = Router();
 
 import { JWT_SECRET } from '../config';
+import { signFileToken } from './uploadsGuard';
+import { authenticate } from '../middleware/auth';
 
 router.post('/register', async (req, res) => {
     const { name, email, password, role, institution_id } = req.body;
@@ -47,11 +49,16 @@ router.post('/login', async (req, res) => {
         }
         
         const token = jwt.sign({ userId: user.id, role: user.role }, JWT_SECRET, { expiresIn: '12h' });
-        res.json({ token });
+        res.json({ token, fileToken: signFileToken(user.id, user.role) });
     } catch (error) {
         console.error('LOGIN ERROR:', error);
         res.status(500).json({ error: 'Login failed' });
     }
+});
+
+// Lets a tab that signed in before file tokens existed pick one up without logging in again.
+router.get('/file-token', authenticate, (req: any, res) => {
+    res.json({ fileToken: signFileToken(req.user.userId, req.user.role) });
 });
 
 export default router;

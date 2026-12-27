@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
-import { setToken } from './lib/api'
+import { setToken, ensureFileToken } from './lib/api'
 import { applyPrefs, loadPrefs } from './lib/theme'
 
 applyPrefs(loadPrefs())
@@ -16,6 +16,7 @@ if (window.location.pathname === '/lti') {
   window.location.replace(to.startsWith('/') ? to : '/')
 }
 
+void ensureFileToken()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

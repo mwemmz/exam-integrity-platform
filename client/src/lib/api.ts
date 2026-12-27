@@ -20,7 +20,7 @@ export function setToken(token: string | null) {
     } catch { /* storage unavailable */ }
     try {
         if (token) sessionStorage.setItem(TOKEN_KEY, token);
-        else sessionStorage.removeItem(TOKEN_KEY);
+        else { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem('eip_file_token'); }
     } catch { /* storage unavailable */ }
 }
 
@@ -87,8 +87,29 @@ export async function api<T = any>(path: string, options: { method?: string; bod
     return data as T;
 }
 
+const FILE_TOKEN_KEY = 'eip_file_token';
+
+export function setFileToken(t: string | null) {
+    try {
+        if (t) sessionStorage.setItem(FILE_TOKEN_KEY, t);
+        else sessionStorage.removeItem(FILE_TOKEN_KEY);
+    } catch { /* storage unavailable */ }
+}
+
+// Evidence files are private: the link carries a file-only token (not the login token).
 export function fileUrl(path?: string | null): string {
     if (!path) return '';
     if (path.startsWith('http')) return path;
-    return `${BASE}${path}`;
+    let ft = '';
+    try { ft = sessionStorage.getItem(FILE_TOKEN_KEY) || ''; } catch { /* storage unavailable */ }
+    return `${BASE}${path}${ft ? `?ft=${encodeURIComponent(ft)}` : ''}`;
+}
+
+// A session that started before file tokens existed fetches one once.
+export async function ensureFileToken(): Promise<void> {
+    try {
+        if (!getToken() || sessionStorage.getItem(FILE_TOKEN_KEY)) return;
+        const r = await fetch(`${BASE}/api/auth/file-token`, { headers: { Authorization: `Bearer ${getToken()}` } });
+        if (r.ok) setFileToken((await r.json()).fileToken);
+    } catch { /* offline */ }
 }
