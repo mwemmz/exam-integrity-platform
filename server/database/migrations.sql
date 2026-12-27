@@ -90,3 +90,6 @@ CREATE TABLE IF NOT EXISTS lti_outcomes (
 
 -- 10. Per-exam proctoring policy: 'auto_submit' (default) or 'flag_only'
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS proctoring_policy VARCHAR(20) DEFAULT 'auto_submit';
+
+-- 11. Attempts allowed per student: 1 for a real exam; an instructor can allow more for practice or testing
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 1;

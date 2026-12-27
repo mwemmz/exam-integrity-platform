@@ -15,7 +15,7 @@ export function initRealtime(server: http.Server): Server {
             const token = (socket.handshake.auth && (socket.handshake.auth as any).token) ||
                 (socket.handshake.query.token as string);
             if (token) {
-                const decoded = jwt.verify(token, JWT_SECRET) as { userId: number; role: string };
+                const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { userId: number; role: string };
                 (socket as any).data.user = decoded;
             }
         } catch {
@@ -29,8 +29,36 @@ export function initRealtime(server: http.Server): Server {
         if (user) {
             socket.join(`user:${user.userId}`);
             socket.join(`role:${user.role}`);
-            socket.on('join_exam_room', (examId: string | number) => {
-                socket.join(`exam:${examId}`);
+            // A room carries messages and, for staff, other students' names, emails and flag counts, so joining is
+            // checked against the database: students only for an exam they can see or have started, instructors
+            // only for their own exams, admins for any. Anything else is ignored.
+            socket.on('join_exam_room', async (examId: string | number) => {
+                try {
+                    const id = Number(examId);
+                    if (!Number.isInteger(id)) return;
+                    if (user.role === 'admin') {
+                        socket.join(`exam:${id}`);
+                        socket.join(`exam:${id}:staff`);
+                    } else if (user.role === 'instructor') {
+                        const own = await pool.query('SELECT 1 FROM exams WHERE id = $1 AND instructor_id = $2', [id, user.userId]);
+                        if (own.rows.length) {
+                            socket.join(`exam:${id}`);
+                            socket.join(`exam:${id}:staff`);
+                        }
+                    } else if (user.role === 'student') {
+                        const ok = await pool.query(
+                            `SELECT 1 FROM exams e WHERE e.id = $1 AND e.published = TRUE AND
+                               (NOT EXISTS (SELECT 1 FROM exam_assignments WHERE exam_id = e.id)
+                                OR EXISTS (SELECT 1 FROM exam_assignments xa JOIN student_group_members m ON m.group_id = xa.group_id
+                                           WHERE xa.exam_id = e.id AND m.student_id = $2)
+                                OR EXISTS (SELECT 1 FROM exam_attempts a WHERE a.exam_id = e.id AND a.student_id = $2))`,
+                            [id, user.userId]
+                        );
+                        if (ok.rows.length) socket.join(`exam:${id}`);
+                    }
+                } catch {
+                    // fail closed: no room joined
+                }
             });
             socket.on('leave_exam_room', (examId: string | number) => {
                 socket.leave(`exam:${examId}`);
@@ -47,6 +75,11 @@ export function getIO(): Server | null {
 
 export function emitToExam(examId: string | number, event: string, payload: unknown): void {
     io?.to(`exam:${examId}`).emit(event, payload);
+}
+
+/** For payloads that name students (live dashboard rows): only the exam's instructor and admins receive them. */
+export function emitToExamStaff(examId: string | number, event: string, payload: unknown): void {
+    io?.to(`exam:${examId}:staff`).emit(event, payload);
 }
 
 export interface LiveAttemptPayload {
@@ -92,7 +125,7 @@ export async function broadcastAttemptUpdate(examId: string | number, attemptId:
         const count = await pool.query('SELECT COUNT(*)::int AS n FROM integrity_events WHERE attempt_id = $1', [attemptId]);
         if (live) {
             live.integrityCount = count.rows[0].n;
-            emitToExam(examId, 'attempt_update', live);
+            emitToExamStaff(examId, 'attempt_update', live);
         }
     } catch {
         // best-effort realtime push

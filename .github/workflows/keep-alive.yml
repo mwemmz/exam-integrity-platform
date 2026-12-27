@@ -13,6 +13,9 @@ name: Keep Render services awake
 #   (e.g. during the live pitch/demo), the reliable fix is Render's paid plan, which has no
 #   spin-down at all.
 
+permissions:
+  contents: read
+
 on:
   schedule:
     - cron: '*/10 * * * *'

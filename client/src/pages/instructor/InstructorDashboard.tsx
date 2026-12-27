@@ -10,6 +10,8 @@ interface Exam {
     time_limit_minutes: number | null;
     grades_released: boolean;
     assigned_groups?: string[];
+    proctoring_policy?: string;
+    max_attempts?: number;
 }
 
 interface DraftQ {
@@ -64,6 +66,7 @@ export default function InstructorDashboard() {
     const [description, setDescription] = useState('');
     const [timeLimit, setTimeLimit] = useState('60');
     const [policy, setPolicy] = useState<'auto_submit' | 'flag_only'>('auto_submit');
+    const [maxAttempts, setMaxAttempts] = useState('1');
     const [questions, setQuestions] = useState<DraftQ[]>([]);
     const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
     const [saving, setSaving] = useState(false);
@@ -175,6 +178,8 @@ export default function InstructorDashboard() {
             setTitle(e.title);
             setDescription(e.description || '');
             setTimeLimit(String(e.time_limit_minutes || 60));
+            setPolicy(e.proctoring_policy === 'flag_only' ? 'flag_only' : 'auto_submit');
+            setMaxAttempts(String(e.max_attempts || 1));
             setSelectedGroupIds(gids);
             setQuestions(qs.map(q => ({
                 type: q.type, prompt: q.prompt, points: q.points,
@@ -193,7 +198,7 @@ export default function InstructorDashboard() {
 
     const cancelForm = () => {
         setShowForm(false); setEditingId(null); setQuestionsLocked(false);
-        setTitle(''); setDescription(''); setTimeLimit('60'); setQuestions([]); setSelectedGroupIds([]);
+        setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setQuestions([]); setSelectedGroupIds([]);
     };
 
     const createExam = async () => {
@@ -219,6 +224,7 @@ export default function InstructorDashboard() {
                     timeLimitMinutes: Number(timeLimit) || null,
                     randomizeOrder: false,
                     proctoringPolicy: policy,
+                    maxAttempts: Math.max(1, Math.min(10, Number(maxAttempts) || 1)),
                     groupIds: selectedGroupIds,
                     questions: questionsLocked ? undefined : questions.map(q => ({
                         type: q.type,
@@ -231,7 +237,7 @@ export default function InstructorDashboard() {
                     }))
                 }
             });
-            setTitle(''); setDescription(''); setTimeLimit('60'); setQuestions([]); setSelectedGroupIds([]); setShowForm(false); setEditingId(null); setQuestionsLocked(false);
+            setTitle(''); setDescription(''); setTimeLimit('60'); setPolicy('auto_submit'); setMaxAttempts('1'); setQuestions([]); setSelectedGroupIds([]); setShowForm(false); setEditingId(null); setQuestionsLocked(false);
             loadExams();
         } catch (err) {
             setError(err instanceof Error ? err.message : (editingId ? 'Failed to save exam' : 'Failed to create exam'));
@@ -425,6 +431,11 @@ export default function InstructorDashboard() {
                             <option value="auto_submit">Violations: auto-submit exam</option>
                             <option value="flag_only">Violations: flag for human review only</option>
                         </select>
+                        <label className="text-xs text-muted flex items-center gap-2 col-span-3 sm:col-span-1">
+                            Attempts allowed
+                            <input id="exam-max-attempts" name="maxAttempts" type="number" min="1" max="10" aria-label="Attempts allowed per student" value={maxAttempts} onChange={e => setMaxAttempts(e.target.value)} className="input-glass w-20" />
+                            <span>1 = real exam; more for practice or testing</span>
+                        </label>
                         <textarea id="exam-description" name="description" aria-label="Exam description" value={description} onChange={e => setDescription(e.target.value)} placeholder="Instructions / description" rows={2} className="input-glass col-span-3 resize-none" />
                     </div>
 
