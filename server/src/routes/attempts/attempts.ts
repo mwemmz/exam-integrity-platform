@@ -55,17 +55,21 @@ router.post('/:examId/start', authenticate, async (req: any, res: Response) => {
             return res.status(409).json({ error: 'Your exam window has already closed' });
         }
 
-        // One attempt per student. The check and the insert are one statement, so two quick taps (or two tabs)
-        // cannot both create an attempt. An instructor can reopen a finished attempt; the student cannot start a new one.
+        // An exam allows one attempt per student unless the instructor raised the limit (practice or testing). The
+        // count and the insert are one statement, so two quick taps (or two tabs) cannot both create an attempt.
+        // An instructor can still reopen a finished attempt.
+        const maxAttempts = Math.max(1, Number(selected.max_attempts) || 1);
         const result = await pool.query(
             `INSERT INTO exam_attempts (exam_id, student_id, status, end_time)
              SELECT $1, $2, $3, $4
-             WHERE NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = $1 AND student_id = $2)
+             WHERE (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = $1 AND student_id = $2) < $5
              RETURNING id`,
-            [req.params.examId, req.user.userId, 'in_progress', endTime.toISOString()]
+            [req.params.examId, req.user.userId, 'in_progress', endTime.toISOString(), maxAttempts]
         );
         if (!result.rows.length) {
-            return res.status(409).json({ error: 'You have already taken this exam. Ask your instructor if you need it reopened.' });
+            return res.status(409).json({ error: maxAttempts === 1
+                ? 'You have already taken this exam. Ask your instructor if you need it reopened.'
+                : `You have used all ${maxAttempts} attempts for this exam.` });
         }
         const attemptId = result.rows[0].id;
         await broadcastAttemptUpdate(req.params.examId, attemptId);
