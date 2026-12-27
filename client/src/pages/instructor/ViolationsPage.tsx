@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fileUrl } from '../../lib/api';
+import { eventLabel } from '../../lib/flagLabels';
 
 interface Exam {
     id: number;
@@ -37,7 +38,8 @@ const LABELS: Record<string, string> = {
     paste_blocked: 'Paste blocked',
     face_missing: 'No face detected',
     multi_face: 'Multiple faces',
-    phone_detected: 'Phone / media device',
+    phone_detected: 'Phone / other device',
+    window_away: 'Left the exam window',
     voice_detected: 'Voice / loud noise',
     gaze_away: 'Looked away',
     camera_blocked: 'Camera covered / blocked',
@@ -53,6 +55,7 @@ const TYPE_COLORS: Record<string, string> = {
     face_missing: 'bg-danger/10 border-danger/30 text-danger',
     multi_face: 'bg-danger/10 border-danger/30 text-danger',
     phone_detected: 'bg-warm/12 border-warm/40 text-warm-ink',
+    window_away: 'bg-warm/12 border-warm/40 text-warm-ink',
     voice_detected: 'bg-warm/12 border-warm/40 text-warm-ink',
     gaze_away: 'bg-warm/12 border-warm/40 text-warm-ink',
     camera_blocked: 'bg-danger/10 border-danger/30 text-danger',
@@ -290,7 +293,7 @@ export default function ViolationsPage() {
                                                     <tr key={r.event_id} className={r.status === 'auto_submitted' || r.flagged_for_review ? 'bg-danger/5' : ''}>
                                                         <td className="td">
                                                             <span className={`chip border ${TYPE_COLORS[r.event_type] || 'bg-ink/4 border border-line text-muted'}`}>
-                                                                {LABELS[r.event_type] || r.event_type.replace(/_/g, ' ')}
+                                                                {r.event_type === 'phone_detected' || r.event_type === 'window_away' ? eventLabel(r.event_type, r.metadata) : (LABELS[r.event_type] || r.event_type.replace(/_/g, ' '))}
                                                             </span>
                                                             {(r.metadata as any)?.detail && (
                                                                 <p className="text-[11px] text-muted mt-0.5 max-w-[220px] truncate" title={String((r.metadata as any).detail)}>{String((r.metadata as any).detail)}</p>

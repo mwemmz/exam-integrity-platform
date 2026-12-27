@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
+import { frameStats, isDim, isBlocked } from '../../lib/proctorLogic';
 
 export default function ConsentPage() {
     const { examId } = useParams();
@@ -10,15 +11,55 @@ export default function ConsentPage() {
     const [audioOk, setAudioOk] = useState<boolean | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const [lightNote, setLightNote] = useState('');
+    const [lightAcknowledged, setLightAcknowledged] = useState(false);
 
     useEffect(() => {
         api(`/api/exams/${examId}`).then(setExam).catch(err => setError(err.message));
     }, [examId]);
 
+    // Lighting check: look at one camera frame before the exam so a dark room is fixed now, not mid-exam.
+    // It never stops a student for good: the warning is shown once and the second tap starts the exam.
+    const checkLighting = async (): Promise<string> => {
+        let stream: MediaStream | null = null;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            const video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.srcObject = stream;
+            await video.play();
+            await new Promise(r => setTimeout(r, 900)); // let auto-exposure settle
+            const canvas = document.createElement('canvas');
+            canvas.width = 32;
+            canvas.height = 24;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (!ctx) return '';
+            ctx.drawImage(video, 0, 0, 32, 24);
+            const s = frameStats(ctx.getImageData(0, 0, 32, 24).data);
+            if (isBlocked(s)) return 'Your camera picture is black or blocked. Uncover the lens and turn a light on.';
+            if (isDim(s)) return 'Your room looks dark. Turn on a light or face a window so your face is clearly visible, then tap Start again.';
+            return '';
+        } catch {
+            return '';
+        } finally {
+            stream?.getTracks().forEach(t => t.stop());
+        }
+    };
+
     const begin = async () => {
         setBusy(true);
         setError('');
         try {
+            if (webcamOk && !lightAcknowledged) {
+                const note = await checkLighting();
+                if (note) {
+                    setLightNote(note);
+                    setLightAcknowledged(true);
+                    return;
+                }
+            }
+            setLightNote('');
             try {
                 await document.documentElement.requestFullscreen();
             } catch {
@@ -91,6 +132,7 @@ export default function ConsentPage() {
                     The exam has a time limit of <strong className="text-ink-2">{exam?.time_limit_minutes ?? '—'} minutes</strong> once started, answers auto-save periodically, and the exam submits automatically when time runs out. If too many integrity violations occur, your exam is submitted automatically.
                 </div>
 
+                {lightNote && <div className="mb-4 text-sm text-warm-ink bg-warm/12 border border-warm/40 rounded-lg px-3 py-2">{lightNote} You can also start anyway.</div>}
                 {error && <div className="mb-4 text-sm text-danger bg-danger/8 border border-danger/25 rounded-lg px-3 py-2">{error}</div>}
 
                 <button onClick={begin} disabled={busy} className="btn-primary w-full py-3">

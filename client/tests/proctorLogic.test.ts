@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SightingWindow, collectSightings, frameStats, isBlocked, gazeOffset, decodeYolo, yoloInputSize } from '../src/lib/proctorLogic.ts';
+import { SightingWindow, collectSightings, frameStats, isBlocked, isDim, gazeOffset, decodeYolo, yoloInputSize } from '../src/lib/proctorLogic.ts';
 
 const det = (name: string, score: number) => ({ categories: [{ categoryName: name, score }], boundingBox: { originX: 10, originY: 20, width: 50, height: 90 } });
 
@@ -39,6 +39,12 @@ test('laptop needs 0.5', () => {
 const px = (fn: (i: number) => [number, number, number]) => { const a = new Uint8ClampedArray(32*24*4); for (let i=0;i<32*24;i++){const [r,g,b]=fn(i);a.set([r,g,b,255],i*4);} return a; };
 test('black frame is blocked', () => assert.ok(isBlocked(frameStats(px(() => [2,2,2])))));
 test('flat grey/skin frame (hand over lens) is blocked', () => assert.ok(isBlocked(frameStats(px(() => [180,140,120])))));
+test('dim room with a textured picture is not blocked (mock sitting defect)', () => {
+  const dim = frameStats(px(i => { const v = 10 + ((i*37)%30); return [v,v,v]; }));
+  assert.ok(!isBlocked(dim));
+  assert.ok(isDim(dim));
+});
+test('a bright room is not dim', () => assert.ok(!isDim(frameStats(px(i => { const v = 90 + ((i*37)%100); return [v,v,v]; })))));
 test('normal textured frame is not blocked', () => assert.ok(!isBlocked(frameStats(px(i => { const v = 60 + ((i*37)%120); return [v,v,v]; })))));
 test('gaze: frontal ok, turned away flagged', () => {
   assert.equal(gazeOffset({x:.4,y:.4},{x:.6,y:.4},{x:.5,y:.45}).away, false);

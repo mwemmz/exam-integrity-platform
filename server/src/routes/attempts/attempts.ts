@@ -55,10 +55,18 @@ router.post('/:examId/start', authenticate, async (req: any, res: Response) => {
             return res.status(409).json({ error: 'Your exam window has already closed' });
         }
 
+        // One attempt per student. The check and the insert are one statement, so two quick taps (or two tabs)
+        // cannot both create an attempt. An instructor can reopen a finished attempt; the student cannot start a new one.
         const result = await pool.query(
-            'INSERT INTO exam_attempts (exam_id, student_id, status, end_time) VALUES ($1, $2, $3, $4) RETURNING id',
+            `INSERT INTO exam_attempts (exam_id, student_id, status, end_time)
+             SELECT $1, $2, $3, $4
+             WHERE NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = $1 AND student_id = $2)
+             RETURNING id`,
             [req.params.examId, req.user.userId, 'in_progress', endTime.toISOString()]
         );
+        if (!result.rows.length) {
+            return res.status(409).json({ error: 'You have already taken this exam. Ask your instructor if you need it reopened.' });
+        }
         const attemptId = result.rows[0].id;
         await broadcastAttemptUpdate(req.params.examId, attemptId);
         res.status(201).json({ attemptId, endTime: endTime.toISOString(), timeLimitMinutes: limitMinutes, resumed: false });

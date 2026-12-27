@@ -12,6 +12,10 @@ const router = Router();
 
 const MAX_TAB_SWITCHES = 5;
 const MAX_FULLSCREEN_EXIT_SECONDS = 30;
+// Time spent in another window (side by side with a small exam window, or another app) and the number of
+// separate times it happened. Generous, because a notification or a system dialog can also take focus.
+const MAX_WINDOW_AWAY_SECONDS = 60;
+const MAX_WINDOW_AWAY_TIMES = 5;
 const MAX_FACE_MISSING_SECONDS = 90;
 const MAX_MULTI_FACE_SECONDS = 30;
 
@@ -29,6 +33,11 @@ async function evaluateRules(attemptId: string | number): Promise<{ triggered: b
         return { triggered: true, rule: `More than ${MAX_TAB_SWITCHES} tab switches` };
     }
 
+    const windowAwayTimes = rows.filter(e => e.event_type === 'window_away').length;
+    if (windowAwayTimes > MAX_WINDOW_AWAY_TIMES) {
+        return { triggered: true, rule: `Left the exam window more than ${MAX_WINDOW_AWAY_TIMES} times` };
+    }
+
     function sumSeconds(eventType: string): number {
         let total = 0;
         for (const e of rows) {
@@ -38,6 +47,11 @@ async function evaluateRules(attemptId: string | number): Promise<{ triggered: b
             }
         }
         return total;
+    }
+
+    const windowAwaySeconds = sumSeconds('window_away');
+    if (windowAwaySeconds > MAX_WINDOW_AWAY_SECONDS) {
+        return { triggered: true, rule: `Exam window left for more than ${MAX_WINDOW_AWAY_SECONDS} seconds in total` };
     }
 
     const fullscreenSeconds = sumSeconds('fullscreen_exit');
@@ -70,7 +84,7 @@ const AUDIO_EXT: Record<string, string> = { webm: 'webm', mp4: 'm4a', ogg: 'ogg'
 
 router.post('/:attemptId/event', authenticate, async (req: any, res: Response) => {
     const { eventType, metadata, evidenceBase64, audioBase64 } = req.body;
-    const validEvents = ['tab_switch', 'fullscreen_exit', 'paste_blocked', 'face_missing', 'multi_face', 'phone_detected', 'voice_detected', 'gaze_away', 'camera_blocked', 'proctor_unavailable'];
+    const validEvents = ['tab_switch', 'fullscreen_exit', 'window_away', 'paste_blocked', 'face_missing', 'multi_face', 'phone_detected', 'voice_detected', 'gaze_away', 'camera_blocked', 'proctor_unavailable'];
     if (!validEvents.includes(eventType)) {
         return res.status(400).json({ error: 'Invalid event type' });
     }

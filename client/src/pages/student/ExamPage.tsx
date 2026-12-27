@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, getAuthUser } from '../../lib/api';
 import { startProctoring, type ProctorStatus } from '../../lib/proctor';
+import { eventLabel } from '../../lib/flagLabels';
 import { createFlagQueue, type SendResult, type QueuedFlag } from '../../lib/flagQueue';
 import { isOnline, loadAnswers, persistAnswers, clearAnswers, loadDirty, persistDirty, clearDirty } from '../../lib/offline';
 import { getSocket, joinExamRoom, leaveExamRoom } from '../../lib/socket';
@@ -66,6 +67,9 @@ export default function ExamPage() {
     const phaseRef = useRef(phase);
     const deadlineRef = useRef<number | null>(null);
     const fsExitAtRef = useRef<number | null>(null);
+    const [awayReason, setAwayReason] = useState<'' | 'fullscreen' | 'small' | 'focus'>('');
+    const fsUnavailableRef = useRef(false);
+    const awaySinceRef = useRef<{ at: number; reason: 'small' | 'focus' } | null>(null);
     const submittedRef = useRef(false);
 
     useEffect(() => { answersRef.current = answers; }, [answers]);
@@ -150,11 +154,11 @@ export default function ExamPage() {
         return r.left === 0;
     }, [attemptId, lockExam, flagQueue]);
 
-    const announceFlag = useCallback((type: string) => {
+    const announceFlag = useCallback((type: string, metadata?: Record<string, unknown>) => {
         const labels: Record<string, string> = {
             face_missing: 'No face detected',
             multi_face: 'More than one person detected',
-            phone_detected: 'Phone or other device detected',
+            phone_detected: eventLabel('phone_detected', metadata),
             voice_detected: 'Voice or loud noise detected',
             gaze_away: 'Looking away from the screen',
             camera_blocked: 'Camera is covered or blocked'
@@ -366,6 +370,75 @@ export default function ExamPage() {
         };
     }, [logEvent, flushSaves]);
 
+    // Side-by-side cheating: the student leaves full screen, shrinks the exam window and keeps another browser
+    // window beside it. The exam is covered until the student is back in full screen and in this window, and
+    // every time away (with how long) is recorded for the instructor. Tab switches are handled above.
+    useEffect(() => {
+        if (phase !== 'active') { setAwayReason(''); return; }
+        const canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
+        const isSmall = () => window.innerWidth < screen.availWidth * 0.85 || window.innerHeight < screen.availHeight * 0.8;
+        let blurTimer: ReturnType<typeof setTimeout> | null = null;
+        const settle = (reason: '' | 'fullscreen' | 'small' | 'focus') => {
+            const tracked = reason === 'small' || reason === 'focus' ? reason : null;
+            const open = awaySinceRef.current;
+            if (open && (!tracked || tracked !== open.reason)) {
+                const seconds = Math.max(1, Math.round((Date.now() - open.at) / 1000));
+                awaySinceRef.current = null;
+                void logEvent('window_away', { reason: open.reason, seconds, detail: open.reason === 'small' ? 'exam window was made small' : 'another window had focus' });
+            }
+            if (tracked && !awaySinceRef.current) awaySinceRef.current = { at: Date.now(), reason: tracked };
+            setAwayReason(reason);
+        };
+        const evaluate = () => {
+            if (phaseRef.current !== 'active') return;
+            if (canFullscreen && !fsUnavailableRef.current && !document.fullscreenElement) {
+                // Full-screen exits are timed and reported by the handler above.
+                settle('fullscreen');
+            } else if (!document.hidden && isSmall() && (fsUnavailableRef.current || !canFullscreen) && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
+                settle('small');
+            } else if (!document.hidden && !document.hasFocus()) {
+                settle('focus');
+            } else {
+                settle('');
+            }
+        };
+        const onBlur = () => {
+            // Ignore the brief focus loss of a tab switch (handled by visibilitychange) or a system pop-up.
+            if (blurTimer) clearTimeout(blurTimer);
+            blurTimer = setTimeout(evaluate, 1500);
+        };
+        const onBack = () => { if (blurTimer) clearTimeout(blurTimer); evaluate(); };
+        window.addEventListener('blur', onBlur);
+        window.addEventListener('focus', onBack);
+        window.addEventListener('resize', onBack);
+        document.addEventListener('fullscreenchange', onBack);
+        const iv = setInterval(evaluate, 2000);
+        evaluate();
+        return () => {
+            if (blurTimer) clearTimeout(blurTimer);
+            window.removeEventListener('blur', onBlur);
+            window.removeEventListener('focus', onBack);
+            window.removeEventListener('resize', onBack);
+            document.removeEventListener('fullscreenchange', onBack);
+            clearInterval(iv);
+            settle('');
+        };
+    }, [phase, logEvent]);
+
+    const returnToExam = async () => {
+        window.focus();
+        if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function') {
+            try {
+                await document.documentElement.requestFullscreen();
+            } catch {
+                // Full screen is refused here (for example inside an embedded Moodle frame): the exam goes on
+                // without it, but a small window or another window in focus still covers the questions.
+                fsUnavailableRef.current = true;
+            }
+        }
+        setAwayReason('');
+    };
+
     // Once the exam is over (submitted or auto-submitted) the camera and microphone are released immediately,
     // even though this screen stays up to show the result.
     const examOver = phase === 'locked';
@@ -395,7 +468,7 @@ export default function ExamPage() {
                 stopProctor = await startProctoring({
                     videoStream: s,
                     audioStream: audioEnabled ? s : undefined,
-                    onFlag: flag => { announceFlag(flag.type); void logEvent(flag.type, flag.metadata, flag.evidence, flag.audio); },
+                    onFlag: flag => { announceFlag(flag.type, flag.metadata); void logEvent(flag.type, flag.metadata, flag.evidence, flag.audio); },
                     onError: () => { /* keep monitoring degradable; status is reported via onStatus */ },
                     onStatus: (st: ProctorStatus) => {
                         if (cancelled) return;
@@ -499,6 +572,21 @@ export default function ExamPage() {
 
     return (
         <div onContextMenu={e => e.preventDefault()} className="pb-28">
+            {awayReason && (
+                <div role="alertdialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/95 px-4 text-center">
+                    <div className="glass-strong max-w-md p-8 border border-warm/40">
+                        <h2 className="text-xl font-extrabold text-ink mb-2">
+                            {awayReason === 'fullscreen' ? 'Return to full screen to continue' : awayReason === 'small' ? 'Make this window full size to continue' : 'Come back to this window to continue'}
+                        </h2>
+                        <p className="text-sm text-muted mb-5">
+                            Your exam is hidden while it is not full screen and in front. Your timer keeps running, your answers are saved, and the time you spend away is recorded for your instructor.
+                        </p>
+                        <button type="button" onClick={() => void returnToExam()} className="btn-primary px-5 py-2.5 text-sm">
+                            Continue exam
+                        </button>
+                    </div>
+                </div>
+            )}
             <div className="sticky top-0 z-10 bg-chrome/90 backdrop-blur-xl border-b border-chrome-ink/10 text-chrome-ink px-3 sm:px-6 py-3 flex items-center justify-between gap-2 shadow-lg shadow-black/25">
                 <div className="text-sm min-w-0">
                     <span className="font-bold text-chrome-ink">Exam in progress</span>

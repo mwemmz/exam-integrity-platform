@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fileUrl } from '../../lib/api';
+import { eventLabel } from '../../lib/flagLabels';
 
 interface Attempt {
     id: number;
@@ -149,6 +150,7 @@ export default function AttemptDetailPage() {
         camera_blocked: 'border-danger/30 bg-danger/8 text-danger',
         proctor_unavailable: 'border-warm/45 bg-warm/10 text-warm-ink',
         policy_flagged: 'border-warm/45 bg-warm/10 text-warm-ink',
+        window_away: 'border-warm/45 bg-warm/10 text-warm-ink',
         tab_switch: 'border-ink-2/15 bg-ink-2/5 text-ink-2',
         fullscreen_exit: 'border-ink-2/15 bg-ink-2/5 text-ink-2',
         paste_blocked: 'bg-ink/4 border border-line text-muted'
@@ -157,7 +159,8 @@ export default function AttemptDetailPage() {
         auto_submit_triggered: 'Auto-submitted (rule)',
         face_missing: 'No face detected',
         multi_face: 'Multiple faces',
-        phone_detected: 'Phone / media device',
+        phone_detected: 'Phone / other device',
+        window_away: 'Left the exam window',
         voice_detected: 'Voice / loud noise',
         gaze_away: 'Looked away from screen',
         camera_blocked: 'Camera covered / blocked',
@@ -167,7 +170,7 @@ export default function AttemptDetailPage() {
         fullscreen_exit: 'Full-screen exit',
         paste_blocked: 'Paste blocked'
     };
-    const flagEventTypes: Array<keyof typeof eventLabels> = ['auto_submit_triggered', 'face_missing', 'multi_face', 'phone_detected', 'voice_detected', 'gaze_away', 'camera_blocked'];
+    const flagEventTypes: Array<keyof typeof eventLabels> = ['auto_submit_triggered', 'face_missing', 'multi_face', 'phone_detected', 'window_away', 'voice_detected', 'gaze_away', 'camera_blocked'];
 
     return (
         <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
@@ -287,7 +290,7 @@ export default function AttemptDetailPage() {
                                     : Object.keys(rest).length > 0 ? JSON.stringify(rest) : '';
                                 return (
                                     <div key={ev.id} className={`rounded-lg border px-3 py-2 text-sm flex flex-wrap items-center justify-between gap-x-3 gap-y-1 ${eventStyles[ev.event_type] || 'bg-ink/4 border border-line text-muted'}`}>
-                                        <span className="min-w-0 font-semibold">{eventLabels[ev.event_type] || ev.event_type.replace(/_/g, ' ')}</span>
+                                        <span className="min-w-0 font-semibold">{ev.event_type === 'phone_detected' || ev.event_type === 'window_away' ? eventLabel(ev.event_type, meta) : (eventLabels[ev.event_type] || ev.event_type.replace(/_/g, ' '))}</span>
                                         <span className="text-xs opacity-80 text-right ml-auto flex items-center gap-2">
                                             <span>{text}{'  '}{new Date(ev.timestamp).toLocaleTimeString()}</span>
                                             {audioUrl && (

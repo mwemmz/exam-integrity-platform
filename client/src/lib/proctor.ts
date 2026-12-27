@@ -1,7 +1,7 @@
 import { createGazeTracker, loadCalibration, type GazeTracker } from './gazeTracker';
 import { AwayTimer, DEFAULT_CALIBRATION, classifyGaze, extractFeatures } from './gazeMath';
 import { createSpeechDetector, type SpeechDetector } from './speechDetector';
-import { SightingWindow, collectSightings, decodeYolo, frameStats, gazeOffset, isBlocked, yoloInputSize, type DetectedBox } from './proctorLogic';
+import { SightingWindow, collectSightings, decodeYolo, frameStats, gazeOffset, isBlocked, BLACK_FRAME_MEAN, yoloInputSize, type DetectedBox } from './proctorLogic';
 
 export type ProctorFlagType = 'face_missing' | 'multi_face' | 'phone_detected' | 'voice_detected' | 'gaze_away' | 'camera_blocked';
 
@@ -328,6 +328,7 @@ export async function startProctoring(options: ProctorOptions): Promise<() => vo
     statCanvas.height = 24;
     const statCtx = statCanvas.getContext('2d', { willReadFrequently: true });
     let blockedNow = false;
+    let lastFaceSeenAt = 0; // a face in view means the lens is not covered, however dim the room is
 
     const checkCamera = () => {
         if (disposed.value) return;
@@ -340,9 +341,12 @@ export async function startProctoring(options: ProctorOptions): Promise<() => vo
             try {
                 statCtx.drawImage(monitorVideo, 0, 0, 32, 24);
                 const s = frameStats(statCtx.getImageData(0, 0, 32, 24).data);
-                if (isBlocked(s)) {
+                // Truly black frames (lens cap, tape) stay blocked even if a face was seen a moment ago; a merely
+                // flat or dim frame is only blocked when no face has been seen in the last 4 seconds.
+                const faceRecently = Date.now() - lastFaceSeenAt < 4000;
+                if (isBlocked(s) && (s.mean < BLACK_FRAME_MEAN || !faceRecently)) {
                     blocked = true;
-                    detail = `frame ${s.mean < 18 ? 'dark' : 'flat'} (brightness ${Math.round(s.mean)}, detail ${s.std.toFixed(1)})`;
+                    detail = `frame ${s.mean < BLACK_FRAME_MEAN ? 'dark' : 'flat'} (brightness ${Math.round(s.mean)}, detail ${s.std.toFixed(1)})`;
                 }
             } catch { /* tainted or unavailable frame: ignore */ }
         }
@@ -361,6 +365,7 @@ export async function startProctoring(options: ProctorOptions): Promise<() => vo
         try {
             const result = await faceDetector.detectForVideo(monitorVideo, performance.now());
             const detections: any[] = result.detections || [];
+            if (detections.length > 0) lastFaceSeenAt = Date.now();
 
             if (blockedNow) {
                 // A covered lens is reported as camera_blocked, not as a missing face.

@@ -94,9 +94,23 @@ export function frameStats(rgba: ArrayLike<number>): FrameStats {
     return { mean, std: Math.sqrt(variance) };
 }
 
-/** A frame is "blocked" when it is almost black or almost one flat colour (hand, paper, tape, lens cap). */
+/**
+ * A frame is "blocked" when it is almost black or almost one flat colour (hand, paper, tape, lens cap).
+ * The thresholds are deliberately low: a dim room still shows a textured picture (a face, a wall), and the
+ * mock sitting showed that treating those frames as "blocked" ended attempts for students in poor light.
+ * Frames that are dim but not black are handled by DIM_FRAME_MEAN together with "a face is in view".
+ */
+export const BLACK_FRAME_MEAN = 8;
+export const FLAT_FRAME_STD = 6;
+export const DIM_FRAME_MEAN = 40;
+
 export function isBlocked(s: FrameStats): boolean {
-    return s.mean < 18 || s.std < 10;
+    return s.mean < BLACK_FRAME_MEAN || s.std < FLAT_FRAME_STD;
+}
+
+/** True when the picture is darker than is comfortable for the face detector (used for the lighting check, not for flags). */
+export function isDim(s: FrameStats): boolean {
+    return s.mean < DIM_FRAME_MEAN;
 }
 
 /** Head-pose heuristic from face keypoints (normalised 0..1 coordinates). Two consecutive hits are required by the caller. */
