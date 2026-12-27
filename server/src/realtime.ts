@@ -33,6 +33,59 @@ export function initRealtime(server: http.Server): Server {
             // A room carries messages and, for staff, other students' names, emails and flag counts, so joining is
             // checked against the database: students only for an exam they can see or have started, instructors
             // only for their own exams, admins for any. Anything else is ignored.
+            // ---- Live monitoring -------------------------------------------------------------------------------
+            // Frames are relayed, never stored. A student can only send for their own in-progress attempt, and only
+            // staff of that exam receive them. Calls (spot-checks) are set up by staff and relayed one-to-one.
+            let frameOk = 0;          // when the attempt was last verified
+            let frameAttempt = 0;
+            let lastFrameAt = 0;
+            socket.on('live_frame', async (p: { examId?: number; attemptId?: number; image?: string }) => {
+                try {
+                    if (user.role !== 'student' || !p) return;
+                    const examId = Number(p.examId), attemptId = Number(p.attemptId);
+                    if (!Number.isInteger(examId) || !Number.isInteger(attemptId)) return;
+                    if (typeof p.image !== 'string' || p.image.length > 80_000 || !p.image.startsWith('data:image/jpeg;base64,')) return;
+                    const now = Date.now();
+                    if (now - lastFrameAt < 4000) return; // at most one frame every 4 seconds
+                    lastFrameAt = now;
+                    if (frameAttempt !== attemptId || now - frameOk > 30_000) {
+                        const ok = await pool.query(
+                            "SELECT 1 FROM exam_attempts WHERE id = $1 AND exam_id = $2 AND student_id = $3 AND status = 'in_progress'",
+                            [attemptId, examId, user.userId]
+                        );
+                        if (!ok.rows.length) return;
+                        frameAttempt = attemptId; frameOk = now;
+                    }
+                    io?.to(`exam:${examId}:staff`).emit('live_frame', { studentId: user.userId, attemptId, image: p.image, at: now });
+                } catch { /* best effort */ }
+            });
+
+            // Staff asks one student to open a live call. Only staff in that exam's staff room may ask.
+            socket.on('spot_request', (p: { examId?: number; studentId?: number }) => {
+                const examId = Number(p?.examId), studentId = Number(p?.studentId);
+                if (!Number.isInteger(examId) || !Number.isInteger(studentId)) return;
+                if (!socket.rooms.has(`exam:${examId}:staff`)) return;
+                io?.to(`user:${studentId}`).emit('spot_request', { examId, staffSocket: socket.id, staffName: 'Your invigilator' });
+            });
+            // Call setup messages (offer, answer, ICE, hang-up) are relayed to one socket. Staff may signal their own
+            // students; students may only answer a staff socket that asked them.
+            const askedBy = new Set<string>();
+            (socket as any).data.askedBy = askedBy;
+            socket.on('spot_request_seen', (id: string) => { if (typeof id === 'string' && io?.sockets.sockets.get(id)?.rooms.size) askedBy.add(id); });
+            socket.on('spot_signal', (p: { to?: string; data?: unknown }) => {
+                if (!p || typeof p.to !== 'string' || !p.data) return;
+                if (JSON.stringify(p.data).length > 20_000) return;
+                if (user.role === 'student' && !askedBy.has(p.to)) return;
+                if (user.role !== 'student' && user.role !== 'instructor' && user.role !== 'admin') return;
+                const target = io?.sockets.sockets.get(p.to);
+                if (!target) return;
+                const tu = (target as any).data.user;
+                // staff -> student, or student -> staff; never student -> student
+                if (user.role === 'student' && tu?.role === 'student') return;
+                if (user.role !== 'student' && !((target as any).data.askedBy as Set<string> | undefined)?.has(socket.id)) return; // staff only reach students who were asked by this socket
+                io?.to(p.to).emit('spot_signal', { from: socket.id, data: p.data });
+            });
+
             socket.on('join_exam_room', async (examId: string | number) => {
                 try {
                     const id = Number(examId);

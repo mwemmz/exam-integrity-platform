@@ -428,6 +428,7 @@ router.get('/exams/:examId/live', authenticate, async (req: any, res: Response) 
                     (SELECT COUNT(*) FROM integrity_events ie WHERE ie.attempt_id = a.id) AS integrity_count
              FROM users u
              LEFT JOIN exam_attempts a ON a.exam_id = $1 AND a.student_id = u.id
+                  AND a.id = (SELECT MAX(id) FROM exam_attempts WHERE exam_id = $1 AND student_id = u.id) -- latest attempt only
              WHERE u.role = 'student' AND ${sameInstitution('u.institution_id', '(SELECT institution_id FROM exams WHERE id = $1)')}
              ORDER BY u.name`,
             [req.params.examId]

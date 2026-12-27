@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, getAuthUser } from '../../lib/api';
 import { startProctoring, type ProctorStatus } from '../../lib/proctor';
+import { startLiveMonitor } from '../../lib/liveMonitor';
 import { eventLabel } from '../../lib/flagLabels';
 import { createFlagQueue, type SendResult, type QueuedFlag } from '../../lib/flagQueue';
 import { isOnline, loadAnswers, persistAnswers, clearAnswers, loadDirty, persistDirty, clearDirty } from '../../lib/offline';
@@ -53,6 +54,7 @@ export default function ExamPage() {
     const [proctorStatus, setProctorStatus] = useState<'idle' | 'loading' | 'ready' | 'limited' | 'error'>('idle');
     const [proctorNote, setProctorNote] = useState('');
     const [banner, setBanner] = useState('');
+    const [spotCheck, setSpotCheck] = useState(false);
     const [flagToast, setFlagToast] = useState('');
     const [pendingFlags, setPendingFlags] = useState(0);
     const flagQueue = useMemo(() => {
@@ -449,6 +451,7 @@ export default function ExamPage() {
         let cancelled = false;
         let mediaStream: MediaStream | null = null;
         let stopProctor: (() => void) | null = null;
+        let stopLive: (() => void) | null = null;
         let snapIv: ReturnType<typeof setInterval> | null = null;
         let snapFirst: ReturnType<typeof setTimeout> | null = null;
         setProctorStatus('loading');
@@ -464,6 +467,8 @@ export default function ExamPage() {
                     video.srcObject = s;
                     await video.play().catch(() => {});
                 }
+                // Live view starts with the camera, not after the face models finish loading.
+                if (webcamEnabled) stopLive = startLiveMonitor({ examId, attemptId, video, stream: s, onSpotCheck: setSpotCheck });
                 const reported = new Set<string>();
                 stopProctor = await startProctoring({
                     videoStream: s,
@@ -514,6 +519,8 @@ export default function ExamPage() {
         return () => {
             cancelled = true;
             stopProctor?.();
+            stopLive?.();
+            setSpotCheck(false);
             if (snapIv) clearInterval(snapIv);
             if (snapFirst) clearTimeout(snapFirst);
             mediaStream?.getTracks().forEach(t => t.stop());
@@ -626,6 +633,11 @@ export default function ExamPage() {
                 {flagToast && (
                     <div role="status" className="max-w-3xl mt-3 mx-3 sm:mx-auto rounded-lg border border-warm/45 bg-warm/12 text-warm-ink px-3 py-2 text-sm font-semibold">
                         ⚠ {flagToast} — this is being recorded for your instructor.
+                    </div>
+                )}
+                {spotCheck && (
+                    <div role="status" className="text-sm bg-warm/12 border border-warm/40 text-warm-ink rounded-lg px-4 py-2.5 mb-2">
+                        Your invigilator is watching your camera live right now. Stay in view and keep working.
                     </div>
                 )}
                 {banner && (

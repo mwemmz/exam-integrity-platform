@@ -4,12 +4,17 @@ import { getToken } from './api';
 const BASE = import.meta.env.VITE_API_BASE_URL || '';
 
 let socket: Socket | null = null;
+let socketToken: string | null = null;
 
+// One connection per login. It is reused while it is still connecting (socket.io buffers messages and reconnects by
+// itself); a new login replaces it. Creating a new one on every call left listeners on different connections.
 export function getSocket(): Socket | null {
-    if (socket && socket.connected) return socket;
     const token = getToken();
     if (!token) return null;
+    if (socket && socketToken === token) return socket;
+    socket?.disconnect();
     socket = io(BASE, { auth: { token }, transports: ['websocket', 'polling'] });
+    socketToken = token;
     return socket;
 }
 

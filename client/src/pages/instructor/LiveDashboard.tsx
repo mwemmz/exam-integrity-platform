@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { iceServers } from '../../lib/liveMonitor';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import ExamNav from '../../components/ExamNav';
@@ -42,6 +43,12 @@ export default function LiveDashboard() {
     const [extendBusy, setExtendBusy] = useState<number | null>(null);
     const [error, setError] = useState('');
     const [toast, setToast] = useState('');
+    const [frames, setFrames] = useState<Record<number, { image: string; at: number }>>({});
+    const [watching, setWatching] = useState<{ id: number; name: string; state: 'asking' | 'live' | 'ended' } | null>(null);
+    const callVideo = useRef<HTMLVideoElement | null>(null);
+    const callPc = useRef<RTCPeerConnection | null>(null);
+    const callPeer = useRef('');
+    const callPending = useRef<RTCIceCandidateInit[]>([]);
     const msgTextRef = useRef(msgText);
     const msgToRef = useRef(msgTo);
     msgTextRef.current = msgText;
@@ -92,6 +99,38 @@ export default function LiveDashboard() {
             setRows(prev => prev.map(r => r.attemptId === p.attemptId ? { ...r, endTime: p.endTime } : r));
             setToast('Time extended. Student timer updated in real time.');
         };
+        const onFrame = (p: { studentId: number; image: string; at: number }) => {
+            setFrames(prev => ({ ...prev, [p.studentId]: { image: p.image, at: p.at } }));
+        };
+        // A student's browser opens the call and sends the offer; we answer.
+        const onSignal = async (p: { from: string; data: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit } }) => {
+            try {
+                if (p.data.sdp && p.data.sdp.type === 'offer') {
+                    callPc.current?.close();
+                    callPeer.current = p.from;
+                    callPending.current = [];
+                    const pc = new RTCPeerConnection({ iceServers: iceServers() });
+                    callPc.current = pc;
+                    pc.ontrack = e => {
+                        if (callVideo.current) { callVideo.current.srcObject = e.streams[0]; void callVideo.current.play().catch(() => {}); }
+                        setWatching(w => (w ? { ...w, state: 'live' } : w));
+                    };
+                    pc.onicecandidate = e => { if (e.candidate) socket.emit('spot_signal', { to: p.from, data: { candidate: e.candidate } }); };
+                    pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) setWatching(w => (w ? { ...w, state: 'ended' } : w)); };
+                    await pc.setRemoteDescription(p.data.sdp);
+                    for (const c of callPending.current) await pc.addIceCandidate(c).catch(() => {});
+                    callPending.current = [];
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    socket.emit('spot_signal', { to: p.from, data: { sdp: pc.localDescription } });
+                } else if (p.data.candidate && p.from === callPeer.current) {
+                    if (callPc.current?.remoteDescription) await callPc.current.addIceCandidate(p.data.candidate);
+                    else callPending.current.push(p.data.candidate);
+                }
+            } catch { /* stale signal */ }
+        };
+        socket.on('live_frame', onFrame);
+        socket.on('spot_signal', onSignal);
         socket.on('attempt_update', onUpdate);
         socket.on('time_extended', onExtend);
         setTimeout(() => setToast(''), 3000);
@@ -99,8 +138,26 @@ export default function LiveDashboard() {
             leaveExamRoom(examId);
             socket.off('attempt_update', onUpdate);
             socket.off('time_extended', onExtend);
+            socket.off('live_frame', onFrame);
+            socket.off('spot_signal', onSignal);
+            callPc.current?.close();
         };
     }, [examId]);
+
+    const watchLive = (r: LiveRow) => {
+        callPc.current?.close();
+        callPc.current = null;
+        setWatching({ id: r.studentId, name: r.studentName, state: 'asking' });
+        getSocket()?.emit('spot_request', { examId: Number(examId), studentId: r.studentId });
+        setTimeout(() => setWatching(w => (w && w.id === r.studentId && w.state === 'asking' ? { ...w, state: 'ended' } : w)), 20000);
+    };
+    const stopWatching = () => {
+        if (callPeer.current) getSocket()?.emit('spot_signal', { to: callPeer.current, data: { bye: true } });
+        callPc.current?.close();
+        callPc.current = null;
+        callPeer.current = '';
+        setWatching(null);
+    };
 
     const tick = useCallback(() => {
         setRows(prev => prev.map(r => r.status === 'in_progress' && r.remainingSeconds > 0
@@ -182,6 +239,56 @@ export default function LiveDashboard() {
                 <p className="text-xs text-muted">Delivered instantly as a small banner on the student's exam screen. It never interrupts typing.</p>
             </div>
 
+            <div className="glass-strong p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h2 className="font-extrabold text-ink">Live wall</h2>
+                    <p className="text-xs text-muted">A fresh frame from each student every ~10 seconds. Flagged students come first. Frames are shown, not saved.</p>
+                </div>
+                {(() => {
+                    const active = rows.filter(r => r.status === 'in_progress');
+                    const sorted = [...active].sort((a, b) => (b.flagged ? 1 : 0) - (a.flagged ? 1 : 0) || b.integrityCount - a.integrityCount);
+                    if (sorted.length === 0) return <p className="text-sm text-muted">No students are sitting the exam right now.</p>;
+                    return (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                            {sorted.map(r => {
+                                const f = frames[r.studentId];
+                                const stale = !f || Date.now() - f.at > 40000;
+                                return (
+                                    <button key={r.studentId} onClick={() => watchLive(r)} title="Watch live"
+                                        className={`text-left rounded-lg border overflow-hidden bg-surface ${r.flagged || r.integrityCount > 0 ? 'border-danger/40' : 'border-line'}`}>
+                                        <div className="aspect-[4/3] bg-ink-2/10 flex items-center justify-center">
+                                            {f ? <img src={f.image} alt={`${r.studentName} camera`} className={`w-full h-full object-cover ${stale ? 'opacity-40' : ''}`} />
+                                               : <span className="text-xs text-muted">waiting for camera…</span>}
+                                        </div>
+                                        <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                                            <span className="text-xs font-bold text-ink truncate">{r.studentName}</span>
+                                            {r.integrityCount > 0 && <span className="chip bg-danger/10 text-danger border border-danger/25 text-[10px]">{r.integrityCount}</span>}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    );
+                })()}
+            </div>
+
+            {watching && (
+                <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-label="Live view">
+                    <div className="bg-surface rounded-xl max-w-xl w-full p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h3 className="font-extrabold text-ink">{watching.name} — live</h3>
+                            <button onClick={stopWatching} className="btn-light px-3 py-1 text-sm">Close</button>
+                        </div>
+                        <video ref={callVideo} autoPlay playsInline className="w-full rounded-lg bg-black aspect-[4/3]" />
+                        <p className="text-xs text-muted">
+                            {watching.state === 'asking' && 'Asking the student’s browser to connect… the student is told you are watching.'}
+                            {watching.state === 'live' && 'Live. The student sees a notice that you are watching. Nothing is recorded.'}
+                            {watching.state === 'ended' && 'Could not connect or the call ended. The student may be offline or on a network that blocks live video.'}
+                        </p>
+                    </div>
+                </div>
+            )}
+
             <div className="glass overflow-hidden">
                 <div className="scroll-x">
                     <table className="tbl w-full text-sm min-w-[720px]">
@@ -222,6 +329,7 @@ export default function LiveDashboard() {
                                             {r.attemptId && (
                                                 <>
                                                     <Link to={`/instructor/exams/${examId}/attempts/${r.attemptId}`} className="text-accent hover:text-accent-strong hover:underline font-semibold text-xs">Review</Link>
+                                                    {r.status === 'in_progress' && <button onClick={() => watchLive(r)} className="ml-2 btn-light px-2.5 py-1 text-xs">Watch live</button>}
                                                     {r.status === 'in_progress' && (
                                                         <button onClick={() => void extendTime(r)} disabled={extendBusy === r.attemptId} className="ml-2 btn-light px-2.5 py-1 text-xs border-ok/30 text-ok">+ Extend</button>
                                                     )}
