@@ -12,6 +12,8 @@ interface Exam {
     time_limit_minutes: number;
     published: boolean;
     grades_released?: boolean;
+    my_attempt_id?: number | null;
+    my_attempt_status?: string | null;
 }
 
 export default function StudentDashboard() {
@@ -62,12 +64,18 @@ export default function StudentDashboard() {
                             {exam.description && <div className="text-sm text-ink-soft mt-0.5">{exam.description}</div>}
                             <span className="chip mt-2 bg-surface/70 text-ink-soft border border-line">{exam.time_limit_minutes} min</span>
                         </div>
-                        <Link
-                            to={`/exam/${exam.id}/consent`}
-                            className="shrink-0 btn-primary px-3 sm:px-4 py-2 text-xs sm:text-sm"
-                        >
-                            Start <IconArrow size={16} />
-                        </Link>
+                        {exam.my_attempt_id && exam.my_attempt_status !== 'in_progress' ? (
+                            <Link to={`/results/${exam.my_attempt_id}`} className="shrink-0 btn-light px-3 sm:px-4 py-2 text-xs sm:text-sm">
+                                Taken · View status
+                            </Link>
+                        ) : (
+                            <Link
+                                to={`/exam/${exam.id}/consent`}
+                                className="shrink-0 btn-primary px-3 sm:px-4 py-2 text-xs sm:text-sm"
+                            >
+                                {exam.my_attempt_id ? 'Resume' : 'Start'} <IconArrow size={16} />
+                            </Link>
+                        )}
                     </div>
                 ))}
             </div>

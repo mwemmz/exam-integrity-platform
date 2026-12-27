@@ -26,7 +26,10 @@ router.get('/', authenticate, async (req: any, res: Response) => {
             );
         } else {
             result = await pool.query(
-                `SELECT ${EXAM_COLS} FROM exams e
+                `SELECT ${EXAM_COLS},
+                        (SELECT a.id FROM exam_attempts a WHERE a.exam_id = e.id AND a.student_id = $1 ORDER BY a.id DESC LIMIT 1) AS my_attempt_id,
+                        (SELECT a.status FROM exam_attempts a WHERE a.exam_id = e.id AND a.student_id = $1 ORDER BY a.id DESC LIMIT 1) AS my_attempt_status
+                 FROM exams e
                  WHERE e.published = TRUE AND
                    (NOT EXISTS (SELECT 1 FROM exam_assignments WHERE exam_id = e.id)
                     OR EXISTS (SELECT 1 FROM exam_assignments xa
